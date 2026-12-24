@@ -60,12 +60,12 @@ namespace ReplicatorClient
             var packet = new ReceivedSmartPacket();
             while (_socket.Receive(ref packet))
             {
-                OnReceive(packet.Buffer.AsSpan(packet.Offset, packet.Length));
+                OnReceive(packet.Buffer.AsSpan(packet.Offset, packet.Length), packet.InOrder);
                 _bufferPool.Put(packet.Buffer);
             }
         }
 
-        private void OnReceive(ReadOnlySpan<byte> packet)
+        private void OnReceive(ReadOnlySpan<byte> packet, bool inOrder)
         {
             if (packet.Length < 5)
                 return;
@@ -76,7 +76,7 @@ namespace ReplicatorClient
                 return;
             }
 
-            if (packet[0] != 1 || !Connected)
+            if (packet[0] != 1 || !Connected || !inOrder)
                 return;
 
             // Each snapshot contains all clients: id, RGB, X and Y.
