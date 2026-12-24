@@ -158,16 +158,16 @@ namespace Pixockets
 
             // Reliable packets should wait for ack before going to pool
             var putBufferToPool = !reliable;
-            if (length > MaxPayload - seqState.AckLoad)
+            if (length > MaxPayload)
             {
                 ushort fragId = seqState.NextFragId();
                 // Cut packet
-                var fragmentCount = (length + seqState.FullAckLoad + MaxPayload - 1) / MaxPayload;
+                var fragmentCount = 1 + (length - 1) / MaxPayload;
                 var tailSize = length;
                 var fragmentOffset = offset;
                 for (int i = 0; i < fragmentCount; ++i)
                 {
-                    var fragmentSize = Math.Min(MaxPayload - seqState.AckLoad, tailSize);
+                    var fragmentSize = Math.Min(MaxPayload, tailSize);
                     tailSize -= fragmentSize;
 
                     var fullBuffer = WrapFragment(seqState, buffer, fragmentOffset, fragmentSize, fragId, (ushort)i, (ushort)fragmentCount, reliable);
@@ -210,16 +210,16 @@ namespace Pixockets
 
             // Reliable packets should wait for ack before going to pool
             var putBufferToPool = !reliable;
-            if (length > MaxPayload - seqState.AckLoad)
+            if (length > MaxPayload)
             {
                 ushort fragId = seqState.NextFragId();
                 // Cut packet
-                var fragmentCount = (length + seqState.FullAckLoad + MaxPayload - 1) / MaxPayload;
+                var fragmentCount = 1 + (length - 1) / MaxPayload;
                 var tailSize = length;
                 var fragmentOffset = offset;
                 for (int i = 0; i < fragmentCount; ++i)
                 {
-                    var fragmentSize = Math.Min(MaxPayload - seqState.AckLoad, tailSize);
+                    var fragmentSize = Math.Min(MaxPayload, tailSize);
                     tailSize -= fragmentSize;
 
                     var fullBuffer = WrapFragment(seqState, buffer, fragmentOffset, fragmentSize, fragId, (ushort)i, (ushort)fragmentCount, reliable);
@@ -507,7 +507,7 @@ namespace Pixockets
             }
 
             header.SetSeqNum(seqNum);
-            seqState.AddAcks(header);
+            seqState.AddAcks(header, MaxPayload - length);
 
             var fullBuffer = AttachHeader(buffer, offset, length, header);
 
@@ -533,7 +533,7 @@ namespace Pixockets
             ushort seqNum = seqState.NextSeqNum();
             header.SetSeqNum(seqNum);
             header.SetFrag(fragId, fragNum, fragCount);
-            seqState.AddAcks(header);
+            seqState.AddAcks(header, MaxPayload - length);
 
             var fullBuffer = AttachHeader(buffer, offset, length, header);
 
@@ -577,7 +577,13 @@ namespace Pixockets
             if (endPoint == null || !_seqStates.TryGetValue(endPoint, out var state))
                 return null;
 
-            return state.IsConnected && !state.DisconnectRequestSent ? state : null;
+            if (!state.IsConnected || state.DisconnectRequestSent)
+                return null;
+
+            if (MaxPayload <= 0)
+                throw new InvalidOperationException("MaxPayload must be positive.");
+
+            return state;
         }
 
         private SequenceState GetSeqStateOnReceive(IPEndPoint endPoint, PacketHeader header)

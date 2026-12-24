@@ -31,12 +31,12 @@ namespace Pixockets
 
         public int AckLoad
         {
-            get { return Math.Min(_ackQueue.Count, 255) * 2; }
+            get { return Math.Min(_ackQueue.Count, byte.MaxValue) * sizeof(ushort); }
         }
 
         public int FullAckLoad
         {
-            get { return _ackQueue.Count * 2; }
+            get { return _ackQueue.Count * sizeof(ushort); }
         }
 
         public bool IsConnected
@@ -159,6 +159,18 @@ namespace Pixockets
 
         public void Tick(IPEndPoint endPoint, SockBase sock, int now, int ackTimeout, int fragmentTimeout)
         {
+            while (_ackQueue.Count > 0)
+            {
+                var header = _headersPool.Get();
+                AddAcks(header);
+                header.SetSessionId(SessionId);
+                header.Length = (ushort)header.HeaderLength;
+                var buffer = _buffersPool.Get(header.Length);
+                header.WriteTo(buffer, 0);
+                sock.Send(endPoint, buffer, 0, header.Length, true);
+                _headersPool.Put(header);
+            }
+
             var notAckedCount = _notAcked.Count;
             for (int i = 0; i < notAckedCount; ++i)
             {
@@ -182,23 +194,16 @@ namespace Pixockets
                     DiscardFragments(frag);
                 }
             }
-
-            while (_ackQueue.Count > 0)
-            {
-                var header = _headersPool.Get();
-                AddAcks(header);
-                header.SetSessionId(SessionId);
-                header.Length = (ushort)header.HeaderLength;
-                var buffer = _buffersPool.Get(header.Length);
-                header.WriteTo(buffer, 0);
-                sock.Send(endPoint, buffer, 0, header.Length, true);
-                _headersPool.Put(header);
-            }
         }
 
         public void AddAcks(PacketHeader header)
         {
-            int acksPerPacket = Math.Min(_ackQueue.Count, 255);
+            AddAcks(header, byte.MaxValue * sizeof(ushort));
+        }
+
+        internal void AddAcks(PacketHeader header, int availableBytes)
+        {
+            int acksPerPacket = Math.Min(AckLoad, availableBytes) / sizeof(ushort);
             // TODO: optimize if needed
             for (int i = 0; i < acksPerPacket; i++)
             {

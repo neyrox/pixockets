@@ -193,6 +193,105 @@ namespace UnitTests
             Assert.IsTrue((ackHeader.Flags & PacketHeader.ContainsAck) != 0);
         }
 
+        [TestCase(400, 199, 100, true, 150)]
+        [TestCase(400, 201, 100, false, 150)]
+        [TestCase(400, 200, 400, true, 0)]
+        [TestCase(3, 2, 5, false, 0)]
+        [TestCase(400, 201, 500, true, 150)]
+        [TestCase(1100, 549, 1103, false, 255)]
+        public void SendPrioritizesDataAndTickFlushesRemainingAcks(int maxPayload, int ackCount,
+            int length, bool explicitEndPoint, int expectedPiggybackedAcks)
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.MaxPayload = maxPayload;
+            _sock.Connect(endPoint.Address, endPoint.Port);
+            Utils.SendConnectResponse(_bareSock, endPoint, _bufferPool);
+            var received = new ReceivedSmartPacket();
+            for (ushort i = 0; i < ackCount; i++)
+            {
+                var buffer = Utils.ToBuffer(FakeSentPacket(i), _bufferPool);
+                _bareSock.FakeReceive(buffer.Array, buffer.Offset, buffer.Count, endPoint);
+                Assert.IsTrue(_sock.Receive(ref received));
+                _bufferPool.Put(received.Buffer);
+            }
+
+            _bareSock.Sends.Clear();
+            var payload = new byte[length];
+            new Random(42).NextBytes(payload);
+            if (explicitEndPoint)
+                _sock.Send(endPoint, payload, 0, length, true);
+            else
+                _sock.Send(payload, 0, length, true);
+
+            Assert.AreEqual((length + maxPayload - 1) / maxPayload, _bareSock.Sends.Count);
+            var data = new MemoryStream();
+            int nextAck = 0;
+            foreach (var packet in _bareSock.Sends)
+            {
+                var header = new PacketHeader();
+                header.Init(packet.Buffer, packet.Offset);
+                int size = packet.Length - header.HeaderLength;
+                Assert.AreEqual(Math.Min(maxPayload, length - data.Length), size);
+                Assert.LessOrEqual(size + header.Acks.Count * sizeof(ushort), maxPayload);
+                Assert.IsTrue(header.GetNeedAck());
+                data.Write(packet.Buffer, packet.Offset + header.HeaderLength, size);
+                foreach (var ack in header.Acks)
+                    Assert.AreEqual(nextAck++, ack);
+            }
+
+            CollectionAssert.AreEqual(payload, data.ToArray());
+            Assert.AreEqual(expectedPiggybackedAcks, nextAck);
+
+            _bareSock.Sends.Clear();
+            _sock.Tick();
+            foreach (var packet in _bareSock.Sends)
+            {
+                var header = new PacketHeader();
+                header.Init(packet.Buffer, packet.Offset);
+                Assert.AreEqual(header.HeaderLength, packet.Length);
+                Assert.AreEqual(Math.Min(ackCount - nextAck, byte.MaxValue), header.Acks.Count);
+                foreach (var ack in header.Acks)
+                    Assert.AreEqual(nextAck++, ack);
+            }
+
+            Assert.AreEqual(ackCount, nextAck);
+        }
+
+        [Test]
+        public void NextSendUsesPendingAcksAndTickSendsTheRestBeforeRetries()
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.MaxPayload = 4;
+            _sock.AckTimeout = -1;
+            Utils.SendConnectRequest(_bareSock, endPoint, _bufferPool);
+            var received = new ReceivedSmartPacket();
+            for (ushort i = 0; i < 3; i++)
+            {
+                var buffer = Utils.ToBuffer(FakeSentPacket(i), _bufferPool);
+                _bareSock.FakeReceive(buffer.Array, buffer.Offset, buffer.Count, endPoint);
+                Assert.IsTrue(_sock.Receive(ref received));
+                _bufferPool.Put(received.Buffer);
+            }
+
+            _bareSock.Sends.Clear();
+            var payload = new byte[] { 1, 2 };
+            _sock.Send(endPoint, payload, 0, payload.Length, true);
+            _sock.Send(endPoint, payload, 0, payload.Length, false);
+            _sock.Tick();
+
+            Assert.AreEqual(4, _bareSock.Sends.Count);
+            for (int i = 0; i < 3; i++)
+            {
+                var packet = _bareSock.Sends[i];
+                var header = new PacketHeader();
+                header.Init(packet.Buffer, packet.Offset);
+                CollectionAssert.AreEqual(new ushort[] { (ushort)i }, header.Acks);
+                Assert.AreEqual(i == 2 ? 0 : payload.Length, packet.Length - header.HeaderLength);
+            }
+
+            Assert.AreSame(_bareSock.Sends[0].Buffer, _bareSock.LastSend.Buffer);
+        }
+
         [Test]
         public void ReSendAfterTimeout()
         {
