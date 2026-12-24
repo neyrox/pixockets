@@ -159,6 +159,35 @@ namespace UnitTests
             Assert.IsFalse(receivedPackets[1].InOrder);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FragmentedPacketCompletedAfterNewerPacketIsOutOfOrder(bool reliable)
+        {
+            SendFragment(100, 0, reliable);
+            SendPacket(102);
+            SendFragment(101, 1, reliable);
+            SendPacket(103);
+
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(3, packets.Count);
+            Assert.IsTrue(packets[0].InOrder);
+            Assert.AreEqual(2, packets[1].Length);
+            Assert.IsFalse(packets[1].InOrder);
+            Assert.IsTrue(packets[2].InOrder);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SwappedFragmentsAcrossWrapAreInOrder(bool reliable)
+        {
+            SendFragment(0, 1, reliable);
+            SendFragment(65535, 0, reliable);
+
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(1, packets.Count);
+            Assert.IsTrue(packets[0].InOrder);
+        }
+
         [Test]
         public void LatePacketDoesNotMoveReceiveWindowBack()
         {
@@ -273,6 +302,23 @@ namespace UnitTests
             SendPacket(2);
             var receivedPacket2 = new ReceivedSmartPacket();
             Assert.IsFalse(_sock.Receive(ref receivedPacket2));
+        }
+
+        private void SendFragment(ushort seqNum, ushort fragNum, bool reliable)
+        {
+            var header = new PacketHeader();
+            header.SetSeqNum(seqNum);
+            header.SetFrag(0, fragNum, 2);
+            if (reliable)
+            {
+                header.SetNeedAck();
+            }
+
+            header.Length = (ushort)(header.HeaderLength + 1);
+            var buffer = _bufferPool.Get(header.Length);
+            header.WriteTo(buffer, 0);
+            buffer[header.HeaderLength] = (byte)fragNum;
+            _bareSock.FakeReceive(buffer, 0, header.Length, _endPoint);
         }
 
         private void SendPacket(int n)

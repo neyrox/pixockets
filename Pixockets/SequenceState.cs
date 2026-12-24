@@ -146,14 +146,14 @@ namespace Pixockets
             _frags.Remove(frag);
             _fragPacketsPool.Put(frag);
 
-            // TODO: calculate it?
-            bool inOrder = true;
+            // Fragments have consecutive sequence numbers and may arrive in any order.
+            var lastSeqNum = unchecked((ushort)(header.SeqNum - header.FragNum + header.FragCount - 1));
 
             receivedPacket.Buffer = combinedBuffer;
             receivedPacket.Offset = 0;
             receivedPacket.Length = fullLength;
             receivedPacket.EndPoint = endPoint;
-            receivedPacket.InOrder = inOrder;
+            receivedPacket.InOrder = SequenceDelta(lastSeqNum) >= 0;
             return true;
         }
 
