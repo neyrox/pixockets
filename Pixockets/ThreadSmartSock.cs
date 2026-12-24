@@ -12,8 +12,8 @@ namespace Pixockets
         private readonly Thread _ioThread;
         private readonly ThreadSafeQueue<SmartPacketToSend> _sendQueue = new ThreadSafeQueue<SmartPacketToSend>();
         private readonly ThreadSafeQueue<ReceivedSmartPacket> _recvQueue = new ThreadSafeQueue<ReceivedSmartPacket>();
-        private readonly ThreadSafeQueue<IPEndPoint> _connectQueue = new ThreadSafeQueue<IPEndPoint>();
-        private readonly ThreadSafeQueue<ValueTuple<IPEndPoint, DisconnectReason, string>> _disconnectResponses = new ThreadSafeQueue<ValueTuple<IPEndPoint, DisconnectReason, string>>();
+        private readonly ThreadSafeQueue<(IPEndPoint EndPoint, DisconnectReason? Reason, string Comment)> _connectionEvents =
+            new ThreadSafeQueue<(IPEndPoint, DisconnectReason?, string)>();
         private readonly ThreadSafeQueue<ValueTuple<IPEndPoint, string>> _disconnectRequests = new ThreadSafeQueue<ValueTuple<IPEndPoint, string>>();
         private readonly ThreadSafeQueue<string> _disconnectAllRequests = new ThreadSafeQueue<string>();
         private readonly BufferPoolBase _buffersPool;
@@ -52,11 +52,13 @@ namespace Pixockets
 
         public void Tick()
         {
-            while (_disconnectResponses.TryTake(out var disconnectInfo))
-                _callbacks.OnDisconnect(disconnectInfo.Item1, disconnectInfo.Item2, disconnectInfo.Item3);
-
-            while (_connectQueue.TryTake(out var connectEndPoint))
-                _callbacks.OnConnect(connectEndPoint);
+            while (_connectionEvents.TryTake(out var connectionEvent))
+            {
+                if (connectionEvent.Reason.HasValue)
+                    _callbacks.OnDisconnect(connectionEvent.EndPoint, connectionEvent.Reason.Value, connectionEvent.Comment);
+                else
+                    _callbacks.OnConnect(connectionEvent.EndPoint);
+            }
         }
 
         public bool Receive(ref ReceivedSmartPacket receivedPacket)
@@ -162,12 +164,12 @@ namespace Pixockets
 
         public override void OnConnect(IPEndPoint endPoint)
         {
-            _connectQueue.Add(endPoint);
+            _connectionEvents.Add((endPoint, null, null));
         }
 
         public override void OnDisconnect(IPEndPoint endPoint, DisconnectReason reason, string comment)
         {
-            _disconnectResponses.Add(new ValueTuple<IPEndPoint, DisconnectReason, string>(endPoint, reason, comment));
+            _connectionEvents.Add((endPoint, reason, comment));
         }
     }
 }

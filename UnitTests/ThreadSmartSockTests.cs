@@ -1,4 +1,5 @@
 ﻿using System;
+using NSubstitute;
 using NUnit.Framework;
 using Pixockets;
 using System.Net;
@@ -10,7 +11,7 @@ namespace UnitTests
     [TestFixture]
     public class ThreadSmartSockTests
     {
-        private MockSmartCallbacks _cbs;
+        private SmartReceiverBase _cbs;
         private MockBufferPool _bufferPool;
         private MockSock _bareSock;
         private ThreadSmartSock _threadSmartSock;
@@ -18,7 +19,7 @@ namespace UnitTests
         [SetUp]
         public void Setup()
         {
-            _cbs = new MockSmartCallbacks();
+            _cbs = Substitute.For<SmartReceiverBase>();
             _bareSock = new MockSock();
             _bufferPool = new MockBufferPool();
             _threadSmartSock = new ThreadSmartSock(_bufferPool, _bareSock, _cbs);
@@ -28,6 +29,26 @@ namespace UnitTests
         public void TearDown()
         {
             _threadSmartSock.Close();
+        }
+
+        [Test]
+        public void TickDispatchesConnectionEventsInArrivalOrder()
+        {
+            var first = new IPEndPoint(IPAddress.Loopback, 23452);
+            var second = new IPEndPoint(IPAddress.Loopback, 23453);
+            _threadSmartSock.OnConnect(first);
+            _threadSmartSock.OnDisconnect(first, DisconnectReason.InitiatedByPeer, "Bye");
+            _threadSmartSock.OnConnect(second);
+
+            Assert.IsEmpty(_cbs.ReceivedCalls());
+            _threadSmartSock.Tick();
+
+            Received.InOrder(() =>
+            {
+                _cbs.OnConnect(first);
+                _cbs.OnDisconnect(first, DisconnectReason.InitiatedByPeer, "Bye");
+                _cbs.OnConnect(second);
+            });
         }
 
         [Test]
