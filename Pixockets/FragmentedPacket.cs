@@ -10,6 +10,7 @@ namespace Pixockets
         public ushort FragCount;
         public readonly List<FragmentBuffer> Buffers = new List<FragmentBuffer>();
         public int LastActive;
+        internal bool Reliable;
 
         public void Strip()
         {

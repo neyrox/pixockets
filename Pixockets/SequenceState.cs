@@ -175,10 +175,11 @@ namespace Pixockets
             for (int i = packetsCount - 1; i >= 0; --i)
             {
                 var frag = _frags[i];
-                if (SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
+                // The sender won't resend fragments we've already acknowledged.
+                if (!frag.Reliable && SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
                 {
                     _frags.RemoveAt(i);
-                    _fragPacketsPool.Put(frag);
+                    DiscardFragments(frag);
                 }
             }
 
@@ -257,7 +258,7 @@ namespace Pixockets
             var fragCount = _frags.Count;
             for (int i = 0; i < fragCount; ++i)
             {
-                _fragPacketsPool.Put(_frags[i]);
+                DiscardFragments(_frags[i]);
             }
 
             _frags.Clear();
@@ -314,6 +315,16 @@ namespace Pixockets
             return false;
         }
 
+        private void DiscardFragments(FragmentedPacket frag)
+        {
+            foreach (var fragment in frag.Buffers)
+            {
+                _buffersPool.Put(fragment.Buffer);
+            }
+
+            _fragPacketsPool.Put(frag);
+        }
+
         private void Exch(FragmentedPacket frag, int i, int j)
         {
             var temp = frag.Buffers[i];
@@ -346,6 +357,7 @@ namespace Pixockets
                 var frag = _fragPacketsPool.Get();
                 frag.FragId = header.FragId;
                 frag.FragCount = header.FragCount;
+                frag.Reliable = header.GetNeedAck();
                 _frags.Add(frag);
                 return frag;
             }

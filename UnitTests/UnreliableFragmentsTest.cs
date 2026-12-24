@@ -152,6 +152,7 @@ namespace UnitTests
             var buffer1 = CreateFirstFragment();
 
             var remoteEndPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            Utils.SendConnectRequest(_bareSock, remoteEndPoint, _bufferPool);
             _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, remoteEndPoint);
             var receivedPacket = new ReceivedSmartPacket();
             Assert.IsFalse(_sock.Receive(ref receivedPacket));

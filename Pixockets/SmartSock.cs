@@ -27,7 +27,7 @@ namespace Pixockets
         public int ConnectionTimeout = 10000;
         public int AckTimeout = 2000;  // Should be less than max tick
         public int MaxPayload = 1100;  // Should be less than SubSock.MTU - HeaderLength
-        public int FragmentTimeout = 30000;
+        public int FragmentTimeout = 30000;  // Only for unreliable messages
         public int ConnectRequestResendPeriod = 300;
 
         private const int DeltaThreshold = 1000000000;

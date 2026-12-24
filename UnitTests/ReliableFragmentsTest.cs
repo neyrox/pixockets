@@ -168,25 +168,28 @@ namespace UnitTests
         }
 
         [Test]
-        public void ReceiveReliableFailOnTimeoutBetweenFragments()
+        public void AcknowledgedFragmentSurvivesFragmentTimeout()
         {
             _sock.FragmentTimeout = 1;
+            _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
+            Utils.SendConnectResponse(_bareSock, _remoteEndPoint, _bufferPool);
 
             var buffer1 = CreateFirstFragment();
-
-            var remoteEndPoint = new IPEndPoint(IPAddress.Loopback, 23452);
-            _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, remoteEndPoint);
+            _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, _remoteEndPoint);
             var receivedPacket = new ReceivedSmartPacket();
             Assert.IsFalse(_sock.Receive(ref receivedPacket));
+
+            _sock.Tick();
+            var ack = new PacketHeader();
+            ack.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            CollectionAssert.AreEqual(new ushort[] { 100 }, ack.Acks);
 
             Thread.Sleep(20);
             _sock.Tick();
 
             var buffer2 = CreateSecondFragment();
-            _bareSock.FakeReceive(buffer2.Array, buffer2.Offset, buffer2.Count, remoteEndPoint);
-
-            // Make sure nothing received
-            Assert.IsFalse(_sock.Receive(ref receivedPacket));
+            _bareSock.FakeReceive(buffer2.Array, buffer2.Offset, buffer2.Count, _remoteEndPoint);
+            AssertCombinedPacketReceived();
         }
 
         private ArraySegment<byte> CreateFirstFragment()
