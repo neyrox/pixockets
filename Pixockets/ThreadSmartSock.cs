@@ -9,7 +9,8 @@ namespace Pixockets
     {
         private readonly SmartSock _socket;
         private volatile bool _closing;
-        private readonly Thread _ioThread;
+        private readonly object _ioLock = new object();
+        private Thread _ioThread;
         private readonly ThreadSafeQueue<SmartPacketToSend> _sendQueue = new ThreadSafeQueue<SmartPacketToSend>();
         private readonly ThreadSafeQueue<ReceivedSmartPacket> _recvQueue = new ThreadSafeQueue<ReceivedSmartPacket>();
         private readonly ThreadSafeQueue<(IPEndPoint EndPoint, DisconnectReason? Reason, string Comment)> _connectionEvents =
@@ -33,20 +34,38 @@ namespace Pixockets
             {
                 _callbacks = new NullSmartReceiver();
             }
-
-            _ioThread = new Thread(IOLoop);
-            _ioThread.IsBackground = true;
         }
 
         public void Connect(IPAddress address, int port)
         {
-            _socket.Connect(address, port);
-            _ioThread.Start();
+            lock (_ioLock)
+            {
+                if (_closing)
+                    return;
+
+                _socket.Connect(address, port);
+                StartIOThread();
+            }
         }
 
         public void Listen(int port)
         {
-            _socket.Listen(port);
+            lock (_ioLock)
+            {
+                if (_closing)
+                    return;
+
+                _socket.Listen(port);
+                StartIOThread();
+            }
+        }
+
+        private void StartIOThread()
+        {
+            if (_ioThread != null)
+                return;
+
+            _ioThread = new Thread(RunIOThread) { IsBackground = true };
             _ioThread.Start();
         }
 
@@ -107,14 +126,31 @@ namespace Pixockets
             _closing = true;
         }
 
+        private void RunIOThread()
+        {
+            try
+            {
+                IOLoop();
+            }
+            catch (Exception)
+            {
+                _closing = true;
+            }
+
+            lock (_ioLock)
+            {
+                _socket.Close();
+                State = PixocketState.NotConnected;
+            }
+        }
+
         private void IOLoop()
         {
             while (!_closing)
             {
-                try
+                bool active = false;
+                lock (_ioLock)
                 {
-                    bool active = false;
-
                     _socket.Tick();
                     State = _socket.State;
 
@@ -148,18 +184,11 @@ namespace Pixockets
                         active = true;
                         _socket.DisconnectAll(disconnectAllRequest);
                     }
+                }
 
-                    if (!active)
-                        Thread.Sleep(10);
-                }
-                catch (Exception)
-                {
-                    _closing = true;
-                }
+                if (!active)
+                    Thread.Sleep(10);
             }
-
-            _socket.Close();
-            State = PixocketState.NotConnected;
         }
 
         public override void OnConnect(IPEndPoint endPoint)

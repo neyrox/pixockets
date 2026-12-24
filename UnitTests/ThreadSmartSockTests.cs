@@ -72,6 +72,40 @@ namespace UnitTests
             Assert.AreEqual(1, _bareSock.CloseCalls);
         }
 
+        [TestCase(23452)]
+        [TestCase(23453)]
+        public void ReconnectAfterDisconnectReceivesPackets(int port)
+        {
+            var first = new IPEndPoint(IPAddress.Loopback, 23452);
+            var next = new IPEndPoint(IPAddress.Loopback, port);
+
+            _threadSmartSock.Connect(first.Address, first.Port);
+            Utils.SendConnectResponse(_bareSock, first, _bufferPool);
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.State == PixocketState.Connected, 1000));
+
+            Utils.SendDisconnectRequest(_bareSock, first, _bufferPool, "Bye");
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.State == PixocketState.NotConnected, 1000));
+
+            _threadSmartSock.Connect(next.Address, next.Port);
+            Utils.SendConnectResponse(_bareSock, next, _bufferPool);
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.State == PixocketState.Connected, 1000));
+
+            var buffer = Utils.CreatePacket(42);
+            _bareSock.FakeReceive(buffer, 0, buffer.Length, next);
+            var packet = new ReceivedSmartPacket();
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.Receive(ref packet), 1000));
+            Assert.AreEqual(next, packet.EndPoint);
+            Assert.AreEqual(42, BitConverter.ToInt32(packet.Buffer, packet.Offset));
+
+            _threadSmartSock.Tick();
+            Received.InOrder(() =>
+            {
+                _cbs.OnConnect(first);
+                _cbs.OnDisconnect(first, DisconnectReason.InitiatedByPeer, "Bye");
+                _cbs.OnConnect(next);
+            });
+        }
+
         [Test]
         public void ThreadSmartSockSends()
         {
