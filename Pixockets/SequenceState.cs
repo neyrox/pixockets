@@ -81,6 +81,12 @@ namespace Pixockets
             return _nextFragId++;
         }
 
+        internal bool MatchesFragmentCount(PacketHeader header)
+        {
+            var frag = FindFragmentedPacket(header.FragId);
+            return frag == null || frag.FragCount == header.FragCount;
+        }
+
         public void AddFragment(byte[] buffer, int offset, int length, PacketHeader header)
         {
             var fragBuffer = new FragmentBuffer
@@ -91,7 +97,16 @@ namespace Pixockets
                 FragNum = header.FragNum,
             };
 
-            var frag = GetFragmentedPacket(header);
+            var frag = FindFragmentedPacket(header.FragId);
+            if (frag == null)
+            {
+                frag = _fragPacketsPool.Get();
+                frag.FragId = header.FragId;
+                frag.FragCount = header.FragCount;
+                frag.Reliable = header.GetNeedAck();
+                _frags.Add(frag);
+            }
+
             frag.LastActive = Environment.TickCount;
 
             // add fragment buffer to it
@@ -116,16 +131,13 @@ namespace Pixockets
 
         public bool CombineIfFull(PacketHeader header, IPEndPoint endPoint, ref ReceivedSmartPacket receivedPacket)
         {
-            int fullLength = 0;
-
-            // TODO: validate that headers of all fragments match
-            var frag = GetFragmentedPacket(header);
-
-            if (frag.Buffers.Count < header.FragCount)
+            var frag = FindFragmentedPacket(header.FragId);
+            if (frag == null || frag.Buffers.Count != frag.FragCount)
             {
                 return false;
             }
 
+            int fullLength = 0;
             var buffersCount = frag.FragCount;
             for (int i = 0; i < buffersCount; ++i)
             {
@@ -343,35 +355,15 @@ namespace Pixockets
             frag.Buffers[j] = temp;
         }
 
-        // find fragmented packet
-        private FragmentedPacket GetFragmentedPacket(PacketHeader header)
+        private FragmentedPacket FindFragmentedPacket(ushort fragId)
         {
-            var packetsCount = _frags.Count;
-            var found = false;
-            int i;
-            for (i = 0; i < packetsCount; ++i)
+            foreach (var frag in _frags)
             {
-                if (_frags[i].FragId == header.FragId)
-                {
-                    found = true;
-                    break;
-                }
+                if (frag.FragId == fragId)
+                    return frag;
             }
 
-            if (found)
-            {
-                return _frags[i];
-            }
-            // create new one
-            else
-            {
-                var frag = _fragPacketsPool.Get();
-                frag.FragId = header.FragId;
-                frag.FragCount = header.FragCount;
-                frag.Reliable = header.GetNeedAck();
-                _frags.Add(frag);
-                return frag;
-            }
+            return null;
         }
     }
 }

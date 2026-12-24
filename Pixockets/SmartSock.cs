@@ -369,9 +369,8 @@ namespace Pixockets
             var header = _headersPool.Get();
             header.Init(buffer, offset);
 
-            var seqState = GetSeqStateOnReceive(endPoint, header);
-
-            if (length != header.Length || seqState == null)
+            var seqState = GetSeqStateOnReceive(endPoint, header, length);
+            if (seqState == null)
             {
                 // Wrong packet
                 _headersPool.Put(header);
@@ -408,7 +407,8 @@ namespace Pixockets
                 bool isDuplicate = seqState.IsDuplicate(header.SeqNum);
                 if (!isDuplicate)
                 {
-                    haveResult = OnReceiveFragment(buffer, offset, length, endPoint, header, ref receivedPacket);
+                    seqState.AddFragment(buffer, offset, length, header);
+                    haveResult = seqState.CombineIfFull(header, endPoint, ref receivedPacket);
                     passedToReassembly = true;
                     seqState.RegisterIncoming(header.SeqNum);
                 }
@@ -480,14 +480,6 @@ namespace Pixockets
             }
 
             return false;
-        }
-
-        private bool OnReceiveFragment(byte[] buffer, int offset, int length, IPEndPoint endPoint, PacketHeader header, ref ReceivedSmartPacket receivedPacket)
-        {
-            var seqState = GetSeqStateOnReceive(endPoint, header);
-            seqState.AddFragment(buffer, offset, length, header);
-
-            return seqState.CombineIfFull(header, endPoint, ref receivedPacket);
         }
 
         // TODO: move it to some common class
@@ -592,10 +584,23 @@ namespace Pixockets
             return state;
         }
 
-        private SequenceState GetSeqStateOnReceive(IPEndPoint endPoint, PacketHeader header)
+        private SequenceState GetSeqStateOnReceive(IPEndPoint endPoint, PacketHeader header, int length)
         {
-            SequenceState seqState;
-            if (!_seqStates.TryGetValue(endPoint, out seqState))
+            // Validate the packet before creating a session or adopting its ID.
+            if (length != header.Length || length < header.HeaderLength)
+                return null;
+
+            _seqStates.TryGetValue(endPoint, out var seqState);
+            if ((header.Flags & PacketHeader.ContainsFrag) != 0)
+            {
+                if (header.FragNum >= header.FragCount)
+                    return null;
+
+                if (seqState != null && !seqState.MatchesFragmentCount(header))
+                    return null;
+            }
+
+            if (seqState == null)
             {
                 if (header.SessionId == PacketHeader.EmptySessionId && (header.Flags & PacketHeader.Connect) != 0)
                 {

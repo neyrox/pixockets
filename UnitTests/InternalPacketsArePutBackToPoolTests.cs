@@ -65,6 +65,51 @@ namespace UnitTests
             Assert.IsTrue(_bufferPool.Returned.Contains(duplicate.Array));
         }
 
+        [TestCase(0, 0)]
+        [TestCase(2, 2)]
+        public void InvalidFirstFragmentIsReturnedToPool(int fragNum, int fragCount)
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.Connect(endPoint.Address, endPoint.Port);
+
+            var header = new PacketHeader();
+            header.SetSessionId(123);
+            header.SetSeqNum(100);
+            header.SetFrag(3, (ushort)fragNum, (ushort)fragCount);
+            header.Length = (ushort)(header.HeaderLength + 1);
+            var buffer = _bufferPool.Get(header.Length);
+            header.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, header.Length, endPoint);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.IsTrue(_bufferPool.Returned.Contains(buffer));
+            Assert.AreEqual(PixocketState.Connecting, _sock.State);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TruncatedFragmentHeaderCannotEstablishSession(bool lengthMatchesDatagram)
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.Connect(endPoint.Address, endPoint.Port);
+
+            var header = new PacketHeader();
+            header.SetSessionId(123);
+            header.SetSeqNum(100);
+            header.SetFrag(3, 0, 2);
+
+            // The last byte is in the pooled buffer but outside the datagram.
+            var length = header.HeaderLength - 1;
+            header.Length = (ushort)(lengthMatchesDatagram ? length : header.HeaderLength);
+            var buffer = _bufferPool.Get(header.HeaderLength);
+            header.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, length, endPoint);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.IsTrue(_bufferPool.Returned.Contains(buffer));
+            Assert.AreEqual(PixocketState.Connecting, _sock.State);
+        }
+
         [Test]
         public void WrongLengthPacketIsPutToPool()
         {

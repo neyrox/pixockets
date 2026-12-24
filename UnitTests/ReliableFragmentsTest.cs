@@ -111,6 +111,51 @@ namespace UnitTests
         }
 
         [Test]
+        public void InconsistentFragmentCountIsRejected()
+        {
+            _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
+            Utils.SendConnectResponse(_bareSock, _remoteEndPoint, _bufferPool);
+
+            var buffer1 = CreateFirstFragment(fragCount: 3);
+            _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, _remoteEndPoint);
+
+            var buffer2 = CreateSecondFragment(fragCount: 2);
+            _bareSock.FakeReceive(buffer2.Array, buffer2.Offset, buffer2.Count, _remoteEndPoint);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+
+            _sock.Tick();
+            var ack = new PacketHeader();
+            ack.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            CollectionAssert.AreEqual(new ushort[] { 100 }, ack.Acks);
+        }
+
+        [TestCase(1, 0)]
+        [TestCase(2, 2)]
+        [TestCase(1, 3)]
+        public void RejectedFragmentCanBeRetried(int fragNum, int fragCount)
+        {
+            _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
+            Utils.SendConnectResponse(_bareSock, _remoteEndPoint, _bufferPool);
+
+            var first = CreateFirstFragment();
+            _bareSock.FakeReceive(first.Array, first.Offset, first.Count, _remoteEndPoint);
+
+            var invalid = CreateSecondFragment((ushort)fragCount, (ushort)fragNum);
+            _bareSock.FakeReceive(invalid.Array, invalid.Offset, invalid.Count, _remoteEndPoint);
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+
+            _sock.Tick();
+            var ack = new PacketHeader();
+            ack.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            CollectionAssert.AreEqual(new ushort[] { 100 }, ack.Acks);
+
+            var retry = CreateSecondFragment();
+            _bareSock.FakeReceive(retry.Array, retry.Offset, retry.Count, _remoteEndPoint);
+            AssertCombinedPacketReceived();
+        }
+
+        [Test]
         public void DuplicateReliableFragmentIgnored()
         {
             _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
@@ -192,12 +237,12 @@ namespace UnitTests
             AssertCombinedPacketReceived();
         }
 
-        private ArraySegment<byte> CreateFirstFragment()
+        private ArraySegment<byte> CreateFirstFragment(ushort fragCount = 2)
         {
             var header = new PacketHeader();
             header.SetNeedAck();
             header.SetSeqNum(100);
-            header.SetFrag(3, 0, 2);
+            header.SetFrag(3, 0, fragCount);
             header.Length = (ushort)(header.HeaderLength + 3);
             var buffer = _bufferPool.Get(header.Length);
             header.WriteTo(buffer, 0);
@@ -207,12 +252,12 @@ namespace UnitTests
             return new ArraySegment<byte>(buffer, 0, header.Length);
         }
 
-        private ArraySegment<byte> CreateSecondFragment()
+        private ArraySegment<byte> CreateSecondFragment(ushort fragCount = 2, ushort fragNum = 1)
         {
             var header = new PacketHeader();
             header.SetNeedAck();
             header.SetSeqNum(101);
-            header.SetFrag(3, 1, 2);
+            header.SetFrag(3, fragNum, fragCount);
             header.Length = (ushort)(header.HeaderLength + 2);
             var buffer = _bufferPool.Get(header.Length);
             header.WriteTo(buffer, 0);
