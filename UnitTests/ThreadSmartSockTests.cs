@@ -147,6 +147,8 @@ namespace UnitTests
             }
 
             Assert.IsNotNull(receivedPacket.Buffer);
+            Assert.IsFalse(_threadSmartSock.Receive(ref receivedPacket));
+            Assert.AreSame(buffer, receivedPacket.Buffer);
         }
 
         private void WaitSend(int count)

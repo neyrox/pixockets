@@ -219,7 +219,10 @@ namespace Pixockets
                         continue;
 
                     buffer = _buffersPool.Get(MTUSafe);
-                    var bytesReceived = socket.ReceiveFrom(buffer, MTUSafe, SocketFlags.None, ref remoteEP);
+                    var connected = socket.Connected;
+                    var bytesReceived = connected
+                        ? socket.Receive(buffer, MTUSafe, SocketFlags.None)
+                        : socket.ReceiveFrom(buffer, MTUSafe, SocketFlags.None, ref remoteEP);
                     //ntrf: On windows we will get EMSGSIZE error if message was truncated, but Mono on Unix will fill up the
                     //      whole buffer silently. We detect this case by allowing buffer to be slightly larger, than our typical
                     //      packet, and dropping any packet, that did fill the whole thing.
@@ -229,13 +232,14 @@ namespace Pixockets
                         packet.Buffer = buffer;
                         packet.Offset = 0;
                         packet.Length = bytesReceived;
-                        packet.EndPoint = (IPEndPoint)remoteEP;
 
                         lock (_syncObj)
                         {
                             if (socket != SysSock)
                                 continue;
 
+                            // A reconnect can change the peer while Receive is running.
+                            packet.EndPoint = connected ? _remoteEndPoint : (IPEndPoint)remoteEP;
                             _recvQueue.Add(packet);
                             bufferInUse = true;
                         }
@@ -246,11 +250,6 @@ namespace Pixockets
                             if (_recvQueue.TryTake(out packet))
                                 _buffersPool.Put(packet.Buffer);
                         }
-                    }
-                    else
-                    {
-                        // If blocking call isn't actually blocking, sleep for a while
-                        Thread.Sleep(10);
                     }
                 }
                 catch (ObjectDisposedException) when (socket != CurrentSocket)

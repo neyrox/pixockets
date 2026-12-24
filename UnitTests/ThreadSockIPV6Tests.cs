@@ -48,6 +48,7 @@ namespace UnitTests
 
             var receivedPacket = Utils.WaitOnReceive(_sock);
 
+            Assert.AreEqual(udpClient.Client.LocalEndPoint, receivedPacket.EndPoint);
             Assert.AreEqual(123456789, BitConverter.ToInt32(receivedPacket.Buffer, 0));
             Assert.AreEqual(0, receivedPacket.Offset);
             Assert.AreEqual(4, receivedPacket.Length);

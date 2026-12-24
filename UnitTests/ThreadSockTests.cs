@@ -48,11 +48,32 @@ namespace UnitTests
 
             var receivedPacket = Utils.WaitOnReceive(_sock);
 
+            Assert.AreEqual(udpClient.Client.LocalEndPoint, receivedPacket.EndPoint);
             Assert.AreEqual(123456789, BitConverter.ToInt32(receivedPacket.Buffer, 0));
             Assert.AreEqual(0, receivedPacket.Offset);
             Assert.AreEqual(4, receivedPacket.Length);
             Assert.AreEqual(1, _bufferPool.Rented.Count);
             Assert.AreEqual(0, _bufferPool.Returned.Count);
+        }
+
+        [TestCase(0)]
+        [TestCase(SockBase.MTU + 1)]
+        public void ConnectedSocketDropsInvalidDatagramAndReceivesNextPacket(int invalidLength)
+        {
+            using var peer = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var endPoint = (IPEndPoint)peer.Client.LocalEndPoint;
+            _sock.Connect(endPoint.Address, endPoint.Port);
+
+            peer.Send(new byte[invalidLength], invalidLength, _sock.LocalEndPoint);
+            peer.Send(new byte[] { 42 }, 1, _sock.LocalEndPoint);
+
+            var packet = Utils.WaitOnReceive(_sock);
+
+            Assert.AreEqual(1, packet.Length);
+            Assert.AreEqual(42, packet.Buffer[packet.Offset]);
+            Assert.AreEqual(1, _bufferPool.Returned.Count);
+            Assert.IsFalse(_bufferPool.Returned.Contains(packet.Buffer));
+            _bufferPool.Put(packet.Buffer);
         }
 
         [Test]
@@ -124,6 +145,7 @@ namespace UnitTests
             peer.Send(receive.Result.Buffer, 1, receive.Result.RemoteEndPoint);
             var reply = Utils.WaitOnReceive(_sock);
             Assert.AreEqual(endPoint, reply.EndPoint);
+            Assert.AreSame(_sock.RemoteEndPoint, reply.EndPoint);
             Assert.AreEqual(1, reply.Length);
             Assert.AreEqual(value, reply.Buffer[reply.Offset]);
             _bufferPool.Put(reply.Buffer);

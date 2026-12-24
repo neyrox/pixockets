@@ -82,9 +82,9 @@ namespace Pixockets
 
         public bool Receive(ref ReceivedSmartPacket receivedPacket)
         {
-            if (_recvQueue.Count > 0)
+            if (_recvQueue.TryTake(out var packet))
             {
-                receivedPacket = _recvQueue.Take();
+                receivedPacket = packet;
                 return true;
             }
 
@@ -154,12 +154,10 @@ namespace Pixockets
                     _socket.Tick();
                     State = _socket.State;
 
-                    SmartPacketToSend packetToSend = new SmartPacketToSend();
-                    if (_sendQueue.Count > 0)
+                    if (_sendQueue.TryTake(out var packetToSend))
                     {
                         active = true;
 
-                        packetToSend = _sendQueue.Take();
                         _socket.Send(packetToSend.EndPoint, packetToSend.Buffer, packetToSend.Offset, packetToSend.Length, packetToSend.Reliable);
                         if (packetToSend.PutBufferToPool)
                             _buffersPool.Put(packetToSend.Buffer);
