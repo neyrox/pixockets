@@ -97,6 +97,38 @@ namespace UnitTests
             Assert.AreEqual(0, _bufferPool.Alien);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReconnectExchangesPacketsWithCurrentPeer(bool samePeer)
+        {
+            using var first = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            using var second = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+
+            ConnectAndExchange(first, 1);
+            var previous = _sock.SysSock.SafeHandle;
+            ConnectAndExchange(samePeer ? first : second, 2);
+            Assert.IsTrue(previous.IsClosed);
+        }
+
+        private void ConnectAndExchange(UdpClient peer, byte value)
+        {
+            var endPoint = (IPEndPoint)peer.Client.LocalEndPoint;
+            _sock.Connect(endPoint.Address, endPoint.Port);
+            Assert.AreEqual(endPoint, _sock.RemoteEndPoint);
+
+            var receive = peer.ReceiveAsync();
+            _sock.Send(new[] { value }, 0, 1, false);
+            Assert.IsTrue(receive.Wait(1000));
+            CollectionAssert.AreEqual(new[] { value }, receive.Result.Buffer);
+
+            peer.Send(receive.Result.Buffer, 1, receive.Result.RemoteEndPoint);
+            var reply = Utils.WaitOnReceive(_sock);
+            Assert.AreEqual(endPoint, reply.EndPoint);
+            Assert.AreEqual(1, reply.Length);
+            Assert.AreEqual(value, reply.Buffer[reply.Offset]);
+            _bufferPool.Put(reply.Buffer);
+        }
+
         [Test]
         public void ThreadSockConnectAndReceiveFrom()
         {
