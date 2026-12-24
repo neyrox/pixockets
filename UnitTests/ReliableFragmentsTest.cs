@@ -88,6 +88,53 @@ namespace UnitTests
         }
 
         [Test]
+        public void OnlyMissingFragmentIsRetransmitted()
+        {
+            _sock.MaxPayload = 2;
+            _sock.AckTimeout = -1;
+            Utils.SendConnectRequest(_bareSock, _remoteEndPoint, _bufferPool);
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            _bareSock.Sends.Clear();
+
+            var payload = new byte[] { 1, 2, 3, 4, 5 };
+            _sock.Send(_remoteEndPoint, payload, 0, payload.Length, true);
+            Assert.AreEqual(3, _bareSock.Sends.Count);
+
+            var middle = _bareSock.Sends[1];
+            var expected = new ArraySegment<byte>(middle.Buffer, middle.Offset, middle.Length).ToArray();
+            ReceiveAcks(_bareSock.Sends[0], _bareSock.Sends[2]);
+            _bareSock.Sends.Clear();
+
+            _sock.Tick();
+            Assert.AreEqual(1, _bareSock.Sends.Count);
+            var retry = _bareSock.LastSend;
+            CollectionAssert.AreEqual(expected, new ArraySegment<byte>(retry.Buffer, retry.Offset, retry.Length));
+
+            ReceiveAcks(retry);
+            _bareSock.Sends.Clear();
+            _sock.Tick();
+            Assert.IsEmpty(_bareSock.Sends);
+        }
+
+        private void ReceiveAcks(params PacketToSend[] packets)
+        {
+            var ack = new PacketHeader();
+            foreach (var packet in packets)
+            {
+                var header = new PacketHeader();
+                header.Init(packet.Buffer, packet.Offset);
+                ack.SetSessionId(header.SessionId);
+                ack.AddAck(header.SeqNum);
+            }
+
+            ack.Length = (ushort)ack.HeaderLength;
+            var buffer = _bufferPool.Get(ack.Length);
+            ack.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, ack.Length, _remoteEndPoint);
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+        }
+
+        [Test]
         public void ReceiveReliableFragmented()
         {
             _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
