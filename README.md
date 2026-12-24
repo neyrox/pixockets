@@ -15,6 +15,12 @@ It is specialized for soft realtime applications with heavy per-connection traff
    * .NET Framework, Mono, .NET Core
    * Windows, macOS, Linux, iOS, Android 
 
+## Replicator demo
+
+Start the server with `dotnet run --project ReplicatorServer`.
+On the same machine, run `dotnet run --project ReplicatorClient` in two separate terminals.
+Drag your circle in one window to see it move in the other.
+
 ## Usage:
 ### Client
 ```csharp
