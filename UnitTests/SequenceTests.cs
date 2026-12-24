@@ -160,6 +160,91 @@ namespace UnitTests
         }
 
         [Test]
+        public void LatePacketDoesNotMoveReceiveWindowBack()
+        {
+            SendPacket(3);
+            SendPacket(1);
+            SendPacket(2);
+
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(3, packets.Count);
+            Assert.IsTrue(packets[0].InOrder);
+            Assert.IsFalse(packets[1].InOrder);
+            Assert.IsFalse(packets[2].InOrder);
+        }
+
+        [Test]
+        public void LatePacketAcrossWrapIsDeliveredOnce()
+        {
+            SendPacket(65534);
+            for (int i = 0; i < 64; ++i)
+            {
+                SendPacket(i);
+            }
+
+            SendPacket(65535);
+            SendPacket(65534);
+            SendPacket(65535);
+
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(66, packets.Count);
+            Assert.IsFalse(packets[65].InOrder);
+        }
+
+        [Test]
+        public void DuplicateHistoryCoversLast512SequenceNumbers()
+        {
+            var state = new SequenceState();
+            state.RegisterIncoming(0);
+            state.RegisterIncoming(511);
+            Assert.IsTrue(state.IsDuplicate(0));
+
+            state.RegisterIncoming(512);
+            Assert.IsFalse(state.IsDuplicate(0));
+            Assert.IsTrue(state.IsDuplicate(512));
+        }
+
+        [Test]
+        public void OldPacketDoesNotMarkMissingPacketInCurrentWindow()
+        {
+            var state = new SequenceState();
+            state.RegisterIncoming(510);
+            state.RegisterIncoming(512);
+
+            // 65535 and 511 share a slot across the wrap.
+            Assert.IsFalse(state.IsDuplicate(65535));
+            state.RegisterIncoming(65535);
+            Assert.IsFalse(state.IsDuplicate(511));
+            state.RegisterIncoming(511);
+            Assert.IsTrue(state.IsDuplicate(511));
+            Assert.IsFalse(state.IsDuplicate(65535));
+        }
+
+        [Test]
+        public void SequenceNumberCanBeReusedAfterFullCycle()
+        {
+            var state = new SequenceState();
+            state.RegisterIncoming(0);
+            state.RegisterIncoming(1);
+            state.RegisterIncoming(20000);
+            state.RegisterIncoming(40000);
+            state.RegisterIncoming(65535);
+
+            Assert.IsFalse(state.IsDuplicate(0));
+            state.RegisterIncoming(0);
+            Assert.IsTrue(state.IsDuplicate(0));
+
+            state.RegisterIncoming(2);
+            Assert.IsFalse(state.IsDuplicate(1));
+            state.RegisterIncoming(1);
+            Assert.IsTrue(state.IsDuplicate(1));
+
+            state.Strip();
+            state.RegisterIncoming(2);
+            Assert.IsFalse(state.IsDuplicate(1));
+        }
+
+        [Test]
         public void SerialDuplicatesDetected()
         {
             SendPacket(1);

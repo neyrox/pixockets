@@ -94,6 +94,35 @@ namespace UnitTests
         }
 
         [Test]
+        public void RetryAfterLostAckIsAcknowledgedWithoutRedelivery()
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            Utils.SendConnectRequest(_bareSock, endPoint, _bufferPool);
+            var packet = new ReceivedSmartPacket();
+
+            for (ushort seqNum = 0; seqNum <= 32; ++seqNum)
+            {
+                var buffer = Utils.ToBuffer(FakeSentPacket(seqNum), _bufferPool);
+                _bareSock.FakeReceive(buffer.Array, buffer.Offset, buffer.Count, endPoint);
+                Assert.IsTrue(_sock.Receive(ref packet));
+                _bufferPool.Put(packet.Buffer);
+            }
+
+            _sock.Tick();
+            _bareSock.Sends.Clear(); // The ack was lost.
+
+            var retry = Utils.ToBuffer(FakeSentPacket(0), _bufferPool);
+            _bareSock.FakeReceive(retry.Array, retry.Offset, retry.Count, endPoint);
+            Assert.IsFalse(_sock.Receive(ref packet));
+
+            _sock.Tick();
+            Assert.AreEqual(1, _bareSock.Sends.Count);
+            var header = new PacketHeader();
+            header.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            CollectionAssert.AreEqual(new ushort[] { 0 }, header.Acks);
+        }
+
+        [Test]
         public void PendingAcksDoNotCarryOverToNextConnection()
         {
             var first = new IPEndPoint(IPAddress.Loopback, 23452);

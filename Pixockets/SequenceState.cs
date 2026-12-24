@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using Pixockets.Pools;
@@ -10,20 +11,19 @@ namespace Pixockets
         public int LastActive;
         public ushort SessionId;
 
-        private const int ReceivedSeqNumBufferMaxSize = 32;
+        private const int SequenceRange = 1 << 16;
+        private const int ReceiveWindowSize = 512;
         private static readonly Random Rnd = new Random();
 
         private readonly List<NotAckedPacket> _notAcked = new List<NotAckedPacket>();
         private readonly List<FragmentedPacket> _frags = new List<FragmentedPacket>();
         private readonly List<ushort> _ackQueue = new List<ushort>();
-        private readonly ushort[] _lastReceivedSeqNums = new ushort[ReceivedSeqNumBufferMaxSize];
+        private readonly BitArray _received = new BitArray(ReceiveWindowSize);
 
-        private int _receivedSeqNumBufferSize;
         private bool _connected;
         private ushort _nextSeqNum;
         private ushort _nextFragId;
-        private int _lastReceivedSeqNum = -1;  // int for calculations
-        private int _lastReceivedSeqNumIdx;
+        private int _latestReceivedSeqNum = -1;
 
         private Pool<FragmentedPacket> _fragPacketsPool;
         private BufferPoolBase _buffersPool;
@@ -263,56 +263,62 @@ namespace Pixockets
 
             _frags.Clear();
 
-            _lastReceivedSeqNum = -1;
-            _lastReceivedSeqNumIdx = 0;
-            _receivedSeqNumBufferSize = 0;
+            _latestReceivedSeqNum = -1;
+            _received.SetAll(false);
             DisconnectRequestSent = false;
-            Array.Clear(_lastReceivedSeqNums, 0, _lastReceivedSeqNums.Length);
         }
 
         public void RegisterIncoming(ushort seqNum)
         {
-            _lastReceivedSeqNum = seqNum;
-            _lastReceivedSeqNums[_lastReceivedSeqNumIdx++] = seqNum;
-            _receivedSeqNumBufferSize = Math.Min(_receivedSeqNumBufferSize + 1, ReceivedSeqNumBufferMaxSize);
-            if (_lastReceivedSeqNumIdx == ReceivedSeqNumBufferMaxSize)
+            int delta = SequenceDelta(seqNum);
+            if (delta <= -ReceiveWindowSize)
             {
-                _lastReceivedSeqNumIdx = 0;
+                // Older packets share slots with packets still in the window.
+                return;
             }
+
+            if (delta > 0)
+            {
+                if (delta >= ReceiveWindowSize)
+                {
+                    _received.SetAll(false);
+                }
+                else
+                {
+                    // Clear skipped slots so late packets can still arrive for the first time.
+                    for (int i = 1; i < delta; ++i)
+                    {
+                        _received[(_latestReceivedSeqNum + i) % ReceiveWindowSize] = false;
+                    }
+                }
+
+                _latestReceivedSeqNum = seqNum;
+            }
+
+            _received[seqNum % ReceiveWindowSize] = true;
         }
 
         public bool IsInOrder(ushort seqNum)
         {
-            //TODO: fix more corner cases?
-            if (_lastReceivedSeqNum == -1)
-            {
-                return true;
-            }
-
-            int delta = seqNum - _lastReceivedSeqNum;
-            if (delta < -32000)
-            {
-                delta += 65536;
-            }
-            else if (delta > 32000)
-            {
-                delta = -1;
-            }
-
-            return delta > 0;
+            return SequenceDelta(seqNum) > 0;
         }
 
         public bool IsDuplicate(ushort seqNum)
         {
-            for (int i = 0; i < _receivedSeqNumBufferSize; ++i)
+            int delta = SequenceDelta(seqNum);
+            return delta <= 0 && delta > -ReceiveWindowSize && _received[seqNum % ReceiveWindowSize];
+        }
+
+        private int SequenceDelta(ushort seqNum)
+        {
+            if (_latestReceivedSeqNum == -1)
             {
-                if (_lastReceivedSeqNums[i] == seqNum)
-                {
-                    return true;
-                }
+                return 1;
             }
 
-            return false;
+            // Use the shorter distance across the 16-bit wrap.
+            int distance = unchecked((ushort)(seqNum - _latestReceivedSeqNum));
+            return distance <= SequenceRange / 2 ? distance : distance - SequenceRange;
         }
 
         private void DiscardFragments(FragmentedPacket frag)
