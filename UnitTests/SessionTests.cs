@@ -94,6 +94,49 @@ namespace UnitTests
         }
 
         [Test]
+        public void InvalidPacketDoesNotEstablishSession()
+        {
+            var serverEndPoint = new IPEndPoint(IPAddress.Loopback, 23451);
+            _sock.Connect(serverEndPoint.Address, serverEndPoint.Port);
+
+            FakeConnectWithWrongLength(serverEndPoint, 123);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.AreEqual(PixocketState.Connecting, _sock.State);
+            Assert.IsEmpty(_cbs.OnConnectCalls);
+            Assert.IsEmpty(_cbs.OnDisconnectCalls);
+
+            // The valid response uses a different session ID.
+            Utils.SendConnectResponse(_bareSock, serverEndPoint, _bufferPool);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.AreEqual(PixocketState.Connected, _sock.State);
+            Assert.AreEqual(new[] { serverEndPoint }, _cbs.OnConnectCalls);
+        }
+
+        [Test]
+        public void InvalidConnectRequestDoesNotCreateServerSession()
+        {
+            var clientEndPoint = new IPEndPoint(IPAddress.Loopback, 54321);
+            FakeConnectWithWrongLength(clientEndPoint, PacketHeader.EmptySessionId);
+
+            // A data packet alone must not complete the invalid handshake.
+            ushort seqNum = 1;
+            FakeSendPacket(PacketHeader.EmptySessionId, 123456789, clientEndPoint, ref seqNum);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.IsEmpty(_bareSock.Sends);
+            Assert.IsEmpty(_cbs.OnConnectCalls);
+            Assert.IsEmpty(_cbs.OnDisconnectCalls);
+
+            Utils.SendConnectRequest(_bareSock, clientEndPoint, _bufferPool);
+
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            Assert.AreEqual(1, _bareSock.Sends.Count);
+            Assert.AreEqual(new[] { clientEndPoint }, _cbs.OnConnectCalls);
+        }
+
+        [Test]
         public void ServerDidNotConnectWhenClientSessionIdIsNotEmpty()
         {
             var clientEndPoint = new IPEndPoint(IPAddress.Loopback, 54321);
@@ -165,6 +208,17 @@ namespace UnitTests
         private ArraySegment<byte> ToBuffer(MemoryStream ms)
         {
             return Utils.ToBuffer(ms, _bufferPool);
+        }
+
+        private void FakeConnectWithWrongLength(IPEndPoint endPoint, ushort sessionId)
+        {
+            var header = new PacketHeader();
+            header.SetConnect();
+            header.SetSessionId(sessionId);
+            header.Length = (ushort)(header.HeaderLength + 1);
+            var buffer = _bufferPool.Get(header.HeaderLength);
+            header.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, header.HeaderLength, endPoint);
         }
 
         private void FakeSendPacket(ushort sessionId, int payload, IPEndPoint serverEndPoint, ref ushort seqNum)
