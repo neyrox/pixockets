@@ -249,6 +249,7 @@ namespace Pixockets
             }
 
             _notAcked.Clear();
+            _ackQueue.Clear();
 
             _connected = false;
             _nextSeqNum = 0;

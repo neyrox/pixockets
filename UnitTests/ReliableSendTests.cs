@@ -94,6 +94,41 @@ namespace UnitTests
         }
 
         [Test]
+        public void PendingAcksDoNotCarryOverToNextConnection()
+        {
+            var first = new IPEndPoint(IPAddress.Loopback, 23452);
+            var second = new IPEndPoint(IPAddress.Loopback, 23453);
+            var packet = new ReceivedSmartPacket();
+
+            _sock.Connect(first.Address, first.Port);
+            Utils.SendConnectResponse(_bareSock, first, _bufferPool);
+            var buffer = Utils.ToBuffer(FakeSentPacket(0), _bufferPool);
+            _bareSock.FakeReceive(buffer.Array, buffer.Offset, buffer.Count, first);
+            Assert.IsTrue(_sock.Receive(ref packet));
+            _bufferPool.Put(packet.Buffer);
+
+            // Disconnect before Tick sends the pending ack.
+            Utils.SendDisconnectRequest(_bareSock, first, _bufferPool);
+            Assert.IsFalse(_sock.Receive(ref packet));
+            Assert.AreEqual(PixocketState.NotConnected, _sock.State);
+
+            _sock.Connect(second.Address, second.Port);
+            Utils.SendConnectResponse(_bareSock, second, _bufferPool);
+            buffer = Utils.ToBuffer(FakeSentPacket(1), _bufferPool);
+            _bareSock.FakeReceive(buffer.Array, buffer.Offset, buffer.Count, second);
+            Assert.IsTrue(_sock.Receive(ref packet));
+            _bufferPool.Put(packet.Buffer);
+
+            _sock.Tick();
+
+            var ack = _bareSock.LastSend;
+            var header = new PacketHeader();
+            header.Init(ack.Buffer, ack.Offset);
+            Assert.AreEqual(second, ack.EndPoint);
+            CollectionAssert.AreEqual(new ushort[] { 1 }, header.Acks);
+        }
+
+        [Test]
         public void AcksSentWithPayload()
         {
             var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
