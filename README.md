@@ -15,6 +15,15 @@ It is specialized for soft realtime applications with heavy per-connection traff
    * .NET Framework, Mono, .NET Core
    * Windows, macOS, Linux, iOS, Android 
 
+## Build and test
+
+Use the .NET 8 SDK to build and test the solution. The library targets .NET Standard 2.1. The applications and tests target .NET 8.
+
+```sh
+dotnet build Pixockets.sln
+dotnet test Pixockets.sln
+```
+
 ## Replicator demo
 
 Start the server with `dotnet run --project ReplicatorServer`.

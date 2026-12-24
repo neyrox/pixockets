@@ -111,7 +111,7 @@ namespace Pixockets
                     // Make sure we'll create a new one on our next call
                     if (err != SocketError.NotConnected)
                     {
-                        throw sx;
+                        throw;
                     }
                 }
             }
