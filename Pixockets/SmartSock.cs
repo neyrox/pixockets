@@ -593,10 +593,10 @@ namespace Pixockets
             _seqStates.TryGetValue(endPoint, out var seqState);
             if ((header.Flags & PacketHeader.ContainsFrag) != 0)
             {
-                if (header.FragNum >= header.FragCount)
+                if ((header.Flags & PacketHeader.ContainsSeq) == 0 || header.FragNum >= header.FragCount)
                     return null;
 
-                if (seqState != null && !seqState.MatchesFragmentCount(header))
+                if (seqState != null && !seqState.MatchesFragmentSequence(header))
                     return null;
             }
 

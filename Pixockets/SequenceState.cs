@@ -81,10 +81,17 @@ namespace Pixockets
             return _nextFragId++;
         }
 
-        internal bool MatchesFragmentCount(PacketHeader header)
+        internal bool MatchesFragmentSequence(PacketHeader header)
         {
             var frag = FindFragmentedPacket(header.FragId);
-            return frag == null || frag.FragCount == header.FragCount;
+            return frag == null || (frag.FragCount == header.FragCount &&
+                frag.FirstSeqNum == FirstFragmentSeqNum(header));
+        }
+
+        private static ushort FirstFragmentSeqNum(PacketHeader header)
+        {
+            // Any fragment can arrive first, even across the 16-bit wrap.
+            return unchecked((ushort)(header.SeqNum - header.FragNum));
         }
 
         public void AddFragment(byte[] buffer, int offset, int length, PacketHeader header)
@@ -103,6 +110,7 @@ namespace Pixockets
                 frag = _fragPacketsPool.Get();
                 frag.FragId = header.FragId;
                 frag.FragCount = header.FragCount;
+                frag.FirstSeqNum = FirstFragmentSeqNum(header);
                 frag.Reliable = header.GetNeedAck();
                 _frags.Add(frag);
             }
@@ -154,12 +162,11 @@ namespace Pixockets
                 _buffersPool.Put(srcBuffer.Buffer);
             }
 
+            var lastSeqNum = unchecked((ushort)(frag.FirstSeqNum + frag.FragCount - 1));
+
             // TODO: optimize?
             _frags.Remove(frag);
             _fragPacketsPool.Put(frag);
-
-            // Fragments have consecutive sequence numbers and may arrive in any order.
-            var lastSeqNum = unchecked((ushort)(header.SeqNum - header.FragNum + header.FragCount - 1));
 
             receivedPacket.Buffer = combinedBuffer;
             receivedPacket.Offset = 0;

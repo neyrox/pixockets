@@ -135,13 +135,23 @@ namespace UnitTests
         [TestCase(1, 3)]
         public void RejectedFragmentCanBeRetried(int fragNum, int fragCount)
         {
+            AssertSecondFragmentRejectedAndRetrySucceeds(CreateSecondFragment((ushort)fragCount, (ushort)fragNum));
+        }
+
+        [Test]
+        public void FragmentsWithInconsistentSequenceNumbersAreRejected()
+        {
+            AssertSecondFragmentRejectedAndRetrySucceeds(CreateSecondFragment(seqNum: 200));
+        }
+
+        private void AssertSecondFragmentRejectedAndRetrySucceeds(ArraySegment<byte> invalid)
+        {
             _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
             Utils.SendConnectResponse(_bareSock, _remoteEndPoint, _bufferPool);
 
             var first = CreateFirstFragment();
             _bareSock.FakeReceive(first.Array, first.Offset, first.Count, _remoteEndPoint);
 
-            var invalid = CreateSecondFragment((ushort)fragCount, (ushort)fragNum);
             _bareSock.FakeReceive(invalid.Array, invalid.Offset, invalid.Count, _remoteEndPoint);
             Assert.IsEmpty(Utils.ReceiveAll(_sock));
 
@@ -252,11 +262,11 @@ namespace UnitTests
             return new ArraySegment<byte>(buffer, 0, header.Length);
         }
 
-        private ArraySegment<byte> CreateSecondFragment(ushort fragCount = 2, ushort fragNum = 1)
+        private ArraySegment<byte> CreateSecondFragment(ushort fragCount = 2, ushort fragNum = 1, ushort seqNum = 101)
         {
             var header = new PacketHeader();
             header.SetNeedAck();
-            header.SetSeqNum(101);
+            header.SetSeqNum(seqNum);
             header.SetFrag(3, fragNum, fragCount);
             header.Length = (ushort)(header.HeaderLength + 2);
             var buffer = _bufferPool.Get(header.Length);

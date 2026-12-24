@@ -65,16 +65,18 @@ namespace UnitTests
             Assert.IsTrue(_bufferPool.Returned.Contains(duplicate.Array));
         }
 
-        [TestCase(0, 0)]
-        [TestCase(2, 2)]
-        public void InvalidFirstFragmentIsReturnedToPool(int fragNum, int fragCount)
+        [TestCase(0, 0, true)]
+        [TestCase(2, 2, true)]
+        [TestCase(0, 2, false)]
+        public void InvalidFirstFragmentIsReturnedToPool(int fragNum, int fragCount, bool hasSeqNum)
         {
             var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
             _sock.Connect(endPoint.Address, endPoint.Port);
 
             var header = new PacketHeader();
             header.SetSessionId(123);
-            header.SetSeqNum(100);
+            if (hasSeqNum)
+                header.SetSeqNum(100);
             header.SetFrag(3, (ushort)fragNum, (ushort)fragCount);
             header.Length = (ushort)(header.HeaderLength + 1);
             var buffer = _bufferPool.Get(header.Length);
