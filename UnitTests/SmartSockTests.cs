@@ -154,6 +154,28 @@ namespace UnitTests
         }
 
         [Test]
+        public void SendAfterDisconnectDoesNotRestartConnection()
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.Connect(endPoint.Address, endPoint.Port);
+            Utils.SendConnectResponse(_bareSock, endPoint, _bufferPool);
+            var packet = new ReceivedSmartPacket();
+            Assert.IsFalse(_sock.Receive(ref packet));
+            Assert.AreEqual(PixocketState.Connected, _sock.State);
+
+            Utils.SendDisconnectRequest(_bareSock, endPoint, _bufferPool);
+            Assert.IsFalse(_sock.Receive(ref packet));
+            _bareSock.Sends.Clear();
+
+            _sock.Send(new byte[] { 1 }, 0, 1, true);
+            _sock.ConnectRequestResendPeriod = 0;
+            _sock.Tick();
+
+            Assert.AreEqual(PixocketState.NotConnected, _sock.State);
+            Assert.IsEmpty(_bareSock.Sends);
+        }
+
+        [Test]
         public void SequenceNumberResetAfterConnectionTimeout()
         {
             _sock.ConnectionTimeout = 1;
@@ -172,14 +194,22 @@ namespace UnitTests
             Thread.Sleep(20);
             _sock.Tick();
 
+            Assert.AreEqual(1, _cbs.OnDisconnectCalls.Count);
+            _bareSock.Sends.Clear();
+
+            // A late send must not prevent the same client from reconnecting.
             _sock.Send(endPoint, buffer, 0, buffer.Length, false);
+            Assert.IsEmpty(_bareSock.Sends);
 
-            // Two sends total
+            Utils.SendConnectRequest(_bareSock, endPoint, _bufferPool);
+            Assert.IsFalse(_sock.Receive(ref receivedPacket));
+            Assert.AreEqual(2, _cbs.OnConnectCalls.Count);
+
+            _sock.Send(endPoint, buffer, 0, buffer.Length, false);
             Assert.AreEqual(2, _bareSock.Sends.Count);
-
-            // Last Sequnce number is zero
             var header = new PacketHeader();
-            header.Init(_bareSock.Sends[1].Buffer, _bareSock.Sends[1].Offset);
+            header.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            Assert.AreNotEqual(PacketHeader.EmptySessionId, header.SessionId);
             Assert.AreEqual(0, header.SeqNum);
         }
     }

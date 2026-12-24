@@ -153,14 +153,8 @@ namespace Pixockets
         public void Send(IPEndPoint endPoint, byte[] buffer, int offset, int length, bool reliable)
         {
             var seqState = GetSeqStateOnSend(endPoint);
-            if (seqState.DisconnectRequestSent)
+            if (seqState == null)
                 return;
-
-            // Don't send until connected
-            if (seqState.SessionId == PacketHeader.EmptySessionId)
-            {
-                return;
-            }
 
             // Reliable packets should wait for ack before going to pool
             var putBufferToPool = !reliable;
@@ -211,14 +205,8 @@ namespace Pixockets
         {
             var endPoint = SubSock.RemoteEndPoint;
             var seqState = GetSeqStateOnSend(endPoint);
-            if (seqState.DisconnectRequestSent)
+            if (seqState == null)
                 return;
-
-            // Don't send until connected
-            if (seqState.SessionId == PacketHeader.EmptySessionId)
-            {
-                return;
-            }
 
             // Reliable packets should wait for ack before going to pool
             var putBufferToPool = !reliable;
@@ -318,7 +306,13 @@ namespace Pixockets
         private void SendConnectionRequest()
         {
             var endPoint = SubSock.RemoteEndPoint;
-            var seqState = GetSeqStateOnSend(endPoint);
+            if (!_seqStates.TryGetValue(endPoint, out var seqState))
+            {
+                seqState = _seqStatesPool.Get();
+                seqState.Init(_buffersPool, _fragPacketsPool, _headersPool, PacketHeader.EmptySessionId);
+                _seqStates.Add(endPoint, seqState);
+            }
+
             var header = _headersPool.Get();
             header.SetSessionId(seqState.SessionId);
             header.SetConnect();
@@ -578,15 +572,10 @@ namespace Pixockets
 
         private SequenceState GetSeqStateOnSend(IPEndPoint endPoint)
         {
-            SequenceState result;
-            if (!_seqStates.TryGetValue(endPoint, out result))
-            {
-                result = _seqStatesPool.Get();
-                result.Init(_buffersPool, _fragPacketsPool, _headersPool, PacketHeader.EmptySessionId);
-                _seqStates.Add(endPoint, result);
-            }
+            if (endPoint == null || !_seqStates.TryGetValue(endPoint, out var state))
+                return null;
 
-            return result;
+            return state.IsConnected && !state.DisconnectRequestSent ? state : null;
         }
 
         private SequenceState GetSeqStateOnReceive(IPEndPoint endPoint, PacketHeader header)
