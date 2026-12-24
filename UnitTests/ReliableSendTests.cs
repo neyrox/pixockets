@@ -321,6 +321,46 @@ namespace UnitTests
         }
 
         [Test]
+        public void TruncatedAckDoesNotCancelRetransmission()
+        {
+            _sock.AckTimeout = -1;
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            Utils.SendConnectRequest(_bareSock, endPoint, _bufferPool);
+            var received = new ReceivedSmartPacket();
+            Assert.IsFalse(_sock.Receive(ref received));
+
+            var payload = BitConverter.GetBytes(123456789);
+            _sock.Send(endPoint, payload, 0, payload.Length, true);
+            var sent = _bareSock.LastSend;
+            var header = new PacketHeader();
+            header.Init(sent.Buffer, sent.Offset);
+            _bareSock.Sends.Clear();
+
+            // The sequence number is in the pooled buffer but outside the datagram.
+            var ack = new PacketHeader();
+            ack.SetSessionId(header.SessionId);
+            ack.AddAck(header.SeqNum);
+            ack.Length = (ushort)(ack.HeaderLength - sizeof(ushort));
+            var buffer = _bufferPool.Get(ack.HeaderLength);
+            ack.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, ack.Length, endPoint);
+            Assert.IsFalse(_sock.Receive(ref received));
+
+            _sock.Tick();
+            Assert.AreEqual(1, _bareSock.Sends.Count);
+            Assert.AreSame(sent.Buffer, _bareSock.LastSend.Buffer);
+
+            ack.Length = (ushort)ack.HeaderLength;
+            buffer = _bufferPool.Get(ack.HeaderLength);
+            ack.WriteTo(buffer, 0);
+            _bareSock.FakeReceive(buffer, 0, ack.Length, endPoint);
+            Assert.IsFalse(_sock.Receive(ref received));
+
+            _sock.Tick();
+            Assert.AreEqual(1, _bareSock.Sends.Count);
+        }
+
+        [Test]
         public void NotReSendAfterAckAndTimeout()
         {
             _sock.AckTimeout = 1;
