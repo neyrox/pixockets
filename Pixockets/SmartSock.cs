@@ -402,12 +402,14 @@ namespace Pixockets
                 return false;
             }
 
+            bool passedToReassembly = false;
             if ((header.Flags & PacketHeader.ContainsFrag) != 0)
             {
                 bool isDuplicate = seqState.IsDuplicate(header.SeqNum);
                 if (!isDuplicate)
                 {
                     haveResult = OnReceiveFragment(buffer, offset, length, endPoint, header, ref receivedPacket);
+                    passedToReassembly = true;
                     seqState.RegisterIncoming(header.SeqNum);
                 }
             }
@@ -446,7 +448,7 @@ namespace Pixockets
                 seqState.EnqueueAck(header.SeqNum);
             }
 
-            if (!haveResult && (header.Flags & PacketHeader.ContainsFrag) == 0)
+            if (!haveResult && !passedToReassembly)
             {
                 _buffersPool.Put(buffer);
             }

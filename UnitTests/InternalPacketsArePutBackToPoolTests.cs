@@ -39,6 +39,32 @@ namespace UnitTests
             TestWith(header);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DuplicateFragmentIsReturnedWhileOriginalWaitsForReassembly(bool reliable)
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            Utils.SendConnectRequest(_bareSock, endPoint, _bufferPool);
+
+            var header = new PacketHeader();
+            header.SetSeqNum(100);
+            header.SetFrag(3, 0, 2);
+            if (reliable)
+                header.SetNeedAck();
+            header.Length = (ushort)(header.HeaderLength + 1);
+
+            var original = _bufferPool.Get(header.Length);
+            header.WriteTo(original, 0);
+            var duplicate = Utils.ToBuffer(original, _bufferPool);
+            _bareSock.FakeReceive(original, 0, header.Length, endPoint);
+            _bareSock.FakeReceive(duplicate.Array, duplicate.Offset, duplicate.Count, endPoint);
+
+            var packet = new ReceivedSmartPacket();
+            Assert.IsFalse(_sock.Receive(ref packet));
+            Assert.IsFalse(_bufferPool.Returned.Contains(original));
+            Assert.IsTrue(_bufferPool.Returned.Contains(duplicate.Array));
+        }
+
         [Test]
         public void WrongLengthPacketIsPutToPool()
         {

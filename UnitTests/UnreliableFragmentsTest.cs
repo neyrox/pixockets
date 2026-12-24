@@ -120,8 +120,8 @@ namespace UnitTests
 
             var buffer1 = CreateFirstFragment();
             _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, remoteEndPoint);
-            // Duplicate
-            _bareSock.FakeReceive(buffer1.Array, buffer1.Offset, buffer1.Count, remoteEndPoint);
+            var duplicate = CreateFirstFragment();
+            _bareSock.FakeReceive(duplicate.Array, duplicate.Offset, duplicate.Count, remoteEndPoint);
 
             var buffer2 = CreateSecondFragment();
             _bareSock.FakeReceive(buffer2.Array, buffer1.Offset, buffer2.Count, remoteEndPoint);
