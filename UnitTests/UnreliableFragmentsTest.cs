@@ -68,6 +68,35 @@ namespace UnitTests
             Assert.IsTrue(packetToSend.PutBufferToPool, "Unreliable packets should return to pool after send");
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SendFragmentedRespectsBufferOffset(bool explicitEndPoint)
+        {
+            var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
+            _sock.Connect(endPoint.Address, endPoint.Port);
+            Utils.SendConnectResponse(_bareSock, endPoint, _bufferPool);
+            var packet = new ReceivedSmartPacket();
+            Assert.IsFalse(_sock.Receive(ref packet));
+            _bareSock.Sends.Clear();
+
+            _sock.MaxPayload = 3;
+            var buffer = new byte[] { 99, 98, 1, 2, 3, 4, 5, 97 };
+            if (explicitEndPoint)
+                _sock.Send(endPoint, buffer, 2, 5, false);
+            else
+                _sock.Send(buffer, 2, 5, false);
+
+            Assert.AreEqual(2, _bareSock.Sends.Count);
+            foreach (var fragment in _bareSock.Sends)
+            {
+                _bareSock.FakeReceive(fragment.Buffer, fragment.Offset, fragment.Length, endPoint);
+            }
+
+            Assert.IsTrue(_sock.Receive(ref packet));
+            CollectionAssert.AreEqual(new byte[] { 1, 2, 3, 4, 5 },
+                new ArraySegment<byte>(packet.Buffer, packet.Offset, packet.Length));
+        }
+
         [Test]
         public void ReceiveFragmented()
         {

@@ -170,7 +170,7 @@ namespace Pixockets
                 // Cut packet
                 var fragmentCount = (length + seqState.FullAckLoad + MaxPayload - 1) / MaxPayload;
                 var tailSize = length;
-                var fragmentOffset = 0;
+                var fragmentOffset = offset;
                 for (int i = 0; i < fragmentCount; ++i)
                 {
                     var fragmentSize = Math.Min(MaxPayload - seqState.AckLoad, tailSize);
@@ -228,7 +228,7 @@ namespace Pixockets
                 // Cut packet
                 var fragmentCount = (length + seqState.FullAckLoad + MaxPayload - 1) / MaxPayload;
                 var tailSize = length;
-                var fragmentOffset = 0;
+                var fragmentOffset = offset;
                 for (int i = 0; i < fragmentCount; ++i)
                 {
                     var fragmentSize = Math.Min(MaxPayload - seqState.AckLoad, tailSize);
