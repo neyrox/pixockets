@@ -135,6 +135,76 @@ namespace UnitTests
             Assert.AreEqual(DisconnectReason.Timeout, _cbs.OnDisconnectCalls[0].Item2);
         }
 
+        [TestCase("Bye")]
+        [TestCase("До встречи")]
+        [TestCase(null)]
+        public void DisconnectCommentRoundTrips(string comment)
+        {
+            CheckDisconnectComment(comment, comment ?? string.Empty);
+        }
+
+        [Test]
+        public void DisconnectCommentIsLimitedTo254Utf8Bytes()
+        {
+            var limit = new string('я', 127);
+            CheckDisconnectComment(limit + "!", limit);
+        }
+
+        [Test]
+        public void DisconnectCommentOmitsPartialUtf8Character()
+        {
+            var prefix = new string('a', 253);
+            CheckDisconnectComment(prefix + "я", prefix);
+        }
+
+        private void CheckDisconnectComment(string comment, string expected)
+        {
+            var clientEndPoint = new IPEndPoint(IPAddress.Loopback, 54321);
+            var serverEndPoint = new IPEndPoint(IPAddress.Loopback, 54322);
+            var serverSock = new MockSock();
+            var serverCallbacks = new MockSmartCallbacks();
+            var server = new SmartSock(_bufferPool, serverSock, serverCallbacks);
+
+            void Deliver(PacketToSend sent, IPEndPoint from, MockSock transport, SmartSock receiver)
+            {
+                transport.FakeReceive(sent.Buffer, sent.Offset, sent.Length, from);
+                var packet = new ReceivedSmartPacket();
+                Assert.IsFalse(receiver.Receive(ref packet));
+            }
+
+            server.Listen(serverEndPoint.Port);
+            _sock.Connect(serverEndPoint.Address, serverEndPoint.Port);
+            Deliver(_bareSock.LastSend, clientEndPoint, serverSock, server);
+            Deliver(serverSock.LastSend, serverEndPoint, _bareSock, _sock);
+
+            _sock.Disconnect(comment: comment);
+            Assert.AreEqual(PacketHeader.MinHeaderLength + 1 + System.Text.Encoding.UTF8.GetByteCount(expected),
+                _bareSock.LastSend.Length);
+            Deliver(_bareSock.LastSend, clientEndPoint, serverSock, server);
+            Deliver(serverSock.LastSend, serverEndPoint, _bareSock, _sock);
+
+            Assert.AreEqual(expected, serverCallbacks.OnDisconnectCalls[0].Item3);
+            Assert.AreEqual(expected, _cbs.OnDisconnectCalls[0].Item3);
+            server.Close();
+        }
+
+        [Test]
+        public void DisconnectCommentCannotReadPastPacketEnd()
+        {
+            var peer = new IPEndPoint(IPAddress.Loopback, 54321);
+            _sock.Connect(peer.Address, peer.Port);
+            Utils.SendConnectResponse(_bareSock, peer, _bufferPool);
+            var packet = new ReceivedSmartPacket();
+            _sock.Receive(ref packet);
+
+            Utils.SendDisconnectRequest(_bareSock, peer, _bufferPool, "Bye");
+            var request = _bareSock.Recvs[0];
+            request.Buffer[request.Offset + PacketHeader.MinHeaderLength] = 4;
+            _sock.Receive(ref packet);
+
+            Assert.AreEqual(string.Empty, _cbs.OnDisconnectCalls[0].Item3);
+        }
+
         [Test]
         public void DisconnectedRequestSent()
         {

@@ -426,7 +426,13 @@ namespace Pixockets
 
             if ((header.Flags & PacketHeader.Disconnect) != 0)
             {
-                buffer.ReadString8(out var comment, offset + header.HeaderLength);
+                // The pooled buffer can be larger than the received packet.
+                var comment = string.Empty;
+                var pos = offset + header.HeaderLength;
+                var end = offset + length;
+                if (pos < end && buffer[pos] <= end - pos - 1)
+                    buffer.ReadString8(out comment, pos);
+
                 // Disconnect request received, send response
                 if (!seqState.DisconnectRequestSent)
                 {
@@ -613,49 +619,26 @@ namespace Pixockets
             return seqState;
         }
 
-        private void SendDisconnectPacket(IPEndPoint endPoint, SequenceState seqState)
+        private void SendDisconnectPacket(IPEndPoint endPoint, SequenceState seqState, string comment)
         {
+            const int maxCommentBytes = 254;
             var header = _headersPool.Get();
             header.SetSessionId(seqState.SessionId);
             header.SetDisconnect();
-            header.Length = (ushort)header.HeaderLength;
 
-            var fullBuffer = _buffersPool.Get(header.Length);
+            var pos = header.HeaderLength;
+            var fullBuffer = _buffersPool.Get(pos + 1 + maxCommentBytes);
+            // Convert stops before the first UTF-8 character that does not fit.
+            Encoding.UTF8.GetEncoder().Convert(comment.AsSpan(), fullBuffer.AsSpan(pos + 1, maxCommentBytes),
+                true, out _, out var bytesUsed, out _);
+            fullBuffer[pos] = (byte)bytesUsed;
+            header.Length = (ushort)(pos + 1 + bytesUsed);
             header.WriteTo(fullBuffer, 0);
 
             try
             {
                 var putBufferToPool = true;
                 SubSock.Send(endPoint, fullBuffer, 0, header.Length, putBufferToPool);
-            }
-            catch (SocketException)
-            {
-                Close(endPoint, seqState, "SocketException");
-            }
-
-            _headersPool.Put(header);
-        }
-
-        private void SendDisconnectPacket(IPEndPoint endPoint, SequenceState seqState, string comment)
-        {
-            if (comment == null)
-                comment = string.Empty;
-            if (comment.Length >= 255)
-                comment = comment.Substring(0, 254);
-
-            var commentBytes = Encoding.UTF8.GetBytes(comment);
-
-            var header = _headersPool.Get();
-            header.SetSessionId(seqState.SessionId);
-            header.SetDisconnect();
-            header.Length = (ushort)(header.HeaderLength + 1 + commentBytes.Length);
-
-            var fullBuffer = AttachHeader(commentBytes, 0, commentBytes.Length, header);
-
-            try
-            {
-                var putBufferToPool = true;
-                SubSock.Send(endPoint, fullBuffer.Array, fullBuffer.Offset, fullBuffer.Count, putBufferToPool);
             }
             catch (SocketException)
             {
