@@ -44,6 +44,10 @@ namespace Pixockets
                     return;
 
                 _socket.Connect(address, port);
+                if (_ioThread != null)
+                    DiscardPendingPackets();
+
+                State = _socket.State;
                 StartIOThread();
             }
         }
@@ -58,6 +62,22 @@ namespace Pixockets
                 _socket.Listen(port);
                 StartIOThread();
             }
+        }
+
+        private void DiscardPendingPackets()
+        {
+            while (_sendQueue.TryTake(out var pending))
+            {
+                if (pending.PutBufferToPool)
+                    _buffersPool.Put(pending.Buffer);
+            }
+
+            while (_recvQueue.TryTake(out var received))
+                _buffersPool.Put(received.Buffer);
+
+            // Keep connection events in order, but don't disconnect the new session.
+            while (_disconnectRequests.TryTake(out _)) { }
+            while (_disconnectAllRequests.TryTake(out _)) { }
         }
 
         private void StartIOThread()

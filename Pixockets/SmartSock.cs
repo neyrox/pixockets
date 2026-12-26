@@ -84,6 +84,18 @@ namespace Pixockets
         {
             SubSock.Connect(address, port);
 
+            // The new socket cannot continue sessions from the previous local port.
+            if (_seqStates.Count > 0)
+            {
+                var previousPeers = new List<IPEndPoint>(_seqStates.Keys);
+                foreach (var state in _seqStates.Values)
+                    _seqStatesPool.Put(state);
+                _seqStates.Clear();
+
+                foreach (var peer in previousPeers)
+                    _callbacks.OnDisconnect(peer, DisconnectReason.SocketClose, "Reconnect");
+            }
+
             SendConnectionRequest();
         }
 
@@ -439,19 +451,20 @@ namespace Pixockets
                     SendDisconnectPacket(endPoint, seqState, comment);
                 }
 
-                _callbacks.OnDisconnect(endPoint, DisconnectReason.InitiatedByPeer, comment);
-                _seqStates.Remove(endPoint);
-                _seqStatesPool.Put(seqState);
+                // OnDisconnect may immediately reconnect to the same peer.
+                if (_seqStates.Remove(endPoint))
+                {
+                    _seqStatesPool.Put(seqState);
+                    _callbacks.OnDisconnect(endPoint, DisconnectReason.InitiatedByPeer, comment);
+                }
             }
-
-            if ((header.Flags & PacketHeader.ContainsAck) != 0)
+            else
             {
-                seqState.ReceiveAck(header.Acks);
-            }
+                if ((header.Flags & PacketHeader.ContainsAck) != 0)
+                    seqState.ReceiveAck(header.Acks);
 
-            if ((header.Flags & PacketHeader.NeedsAck) != 0)
-            {
-                seqState.EnqueueAck(header.SeqNum);
+                if ((header.Flags & PacketHeader.NeedsAck) != 0)
+                    seqState.EnqueueAck(header.SeqNum);
             }
 
             if (!haveResult && !passedToReassembly)

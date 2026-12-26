@@ -107,6 +107,34 @@ namespace UnitTests
         }
 
         [Test]
+        public void ReconnectDiscardsUnreadDataAndPreservesConnectionEvents()
+        {
+            var peer = new IPEndPoint(IPAddress.Loopback, 23452);
+            var old = Utils.ToBuffer(Utils.CreatePacket(1), _bufferPool);
+            Utils.SendConnectResponse(_bareSock, peer, _bufferPool);
+            _bareSock.FakeReceive(old.Array, old.Offset, old.Count, peer);
+
+            _threadSmartSock.Connect(peer.Address, peer.Port);
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.State == PixocketState.Connected, 1000));
+
+            _threadSmartSock.Connect(peer.Address, peer.Port);
+            Assert.AreEqual(PixocketState.Connecting, _threadSmartSock.State);
+            var packet = new ReceivedSmartPacket();
+            Assert.IsFalse(_threadSmartSock.Receive(ref packet));
+            Assert.IsTrue(_bufferPool.Returned.Contains(old.Array));
+
+            Utils.SendConnectResponse(_bareSock, peer, _bufferPool);
+            Assert.IsTrue(SpinWait.SpinUntil(() => _threadSmartSock.State == PixocketState.Connected, 1000));
+            _threadSmartSock.Tick();
+            Received.InOrder(() =>
+            {
+                _cbs.OnConnect(peer);
+                _cbs.OnDisconnect(peer, DisconnectReason.SocketClose, Arg.Any<string>());
+                _cbs.OnConnect(peer);
+            });
+        }
+
+        [Test]
         public void ThreadSmartSockSends()
         {
             var endPoint = new IPEndPoint(IPAddress.Loopback, 23452);
