@@ -96,7 +96,7 @@ namespace UnitTests
             Assert.AreEqual(PixocketState.Connecting, _sock.State);
             Assert.AreEqual(1, _cbs.OnDisconnectCalls.Count);
             Assert.AreEqual(first, _cbs.OnDisconnectCalls[0].Item1);
-            Assert.AreEqual(DisconnectReason.SocketClose, _cbs.OnDisconnectCalls[0].Item2);
+            Assert.AreEqual(DisconnectReason.ConnectionReplaced, _cbs.OnDisconnectCalls[0].Item2);
 
             Utils.SendConnectResponse(_bareSock, next, _bufferPool);
             Assert.IsEmpty(Utils.ReceiveAll(_sock));
@@ -123,6 +123,7 @@ namespace UnitTests
             Assert.IsEmpty(_cbs.OnConnectCalls);
             Assert.AreEqual(1, _cbs.OnDisconnectCalls.Count);
             Assert.AreEqual(first, _cbs.OnDisconnectCalls[0].Item1);
+            Assert.AreEqual(DisconnectReason.ConnectionReplaced, _cbs.OnDisconnectCalls[0].Item2);
             Assert.AreEqual(PixocketState.Connecting, _sock.State);
         }
 

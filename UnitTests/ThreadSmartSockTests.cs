@@ -129,7 +129,7 @@ namespace UnitTests
             Received.InOrder(() =>
             {
                 _cbs.OnConnect(peer);
-                _cbs.OnDisconnect(peer, DisconnectReason.SocketClose, Arg.Any<string>());
+                _cbs.OnDisconnect(peer, DisconnectReason.ConnectionReplaced, Arg.Any<string>());
                 _cbs.OnConnect(peer);
             });
         }

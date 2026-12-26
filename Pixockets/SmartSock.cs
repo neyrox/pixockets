@@ -20,6 +20,8 @@ namespace Pixockets
         InitiatedByPeer = 0,
         Timeout,
         SocketClose,
+        // A new Connect call replaced the previous connection or pending attempt.
+        ConnectionReplaced,
     }
 
     public class SmartSock
@@ -93,7 +95,7 @@ namespace Pixockets
                 _seqStates.Clear();
 
                 foreach (var peer in previousPeers)
-                    _callbacks.OnDisconnect(peer, DisconnectReason.SocketClose, "Reconnect");
+                    _callbacks.OnDisconnect(peer, DisconnectReason.ConnectionReplaced, "Reconnect");
             }
 
             SendConnectionRequest();
