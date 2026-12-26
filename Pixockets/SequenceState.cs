@@ -111,7 +111,6 @@ namespace Pixockets
                 frag.FragId = header.FragId;
                 frag.FragCount = header.FragCount;
                 frag.FirstSeqNum = FirstFragmentSeqNum(header);
-                frag.Reliable = header.GetNeedAck();
                 _frags.Add(frag);
             }
 
@@ -206,8 +205,7 @@ namespace Pixockets
             for (int i = packetsCount - 1; i >= 0; --i)
             {
                 var frag = _frags[i];
-                // The sender won't resend fragments we've already acknowledged.
-                if (!frag.Reliable && SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
+                if (SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
                 {
                     _frags.RemoveAt(i);
                     DiscardFragments(frag);

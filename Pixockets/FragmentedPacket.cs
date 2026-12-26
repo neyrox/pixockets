@@ -11,7 +11,6 @@ namespace Pixockets
         public readonly List<FragmentBuffer> Buffers = new List<FragmentBuffer>();
         public int LastActive;
         internal ushort FirstSeqNum;
-        internal bool Reliable;
 
         public void Strip()
         {

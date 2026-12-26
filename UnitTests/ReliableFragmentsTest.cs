@@ -270,7 +270,7 @@ namespace UnitTests
         }
 
         [Test]
-        public void AcknowledgedFragmentSurvivesFragmentTimeout()
+        public void AcknowledgedFragmentExpiresAfterFragmentTimeout()
         {
             _sock.FragmentTimeout = 1;
             _sock.Connect(_remoteEndPoint.Address, _remoteEndPoint.Port);
@@ -291,7 +291,7 @@ namespace UnitTests
 
             var buffer2 = CreateSecondFragment();
             _bareSock.FakeReceive(buffer2.Array, buffer2.Offset, buffer2.Count, _remoteEndPoint);
-            AssertCombinedPacketReceived();
+            Assert.IsFalse(_sock.Receive(ref receivedPacket));
         }
 
         private ArraySegment<byte> CreateFirstFragment(ushort fragCount = 2)
