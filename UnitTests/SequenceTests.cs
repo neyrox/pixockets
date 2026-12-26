@@ -188,6 +188,91 @@ namespace UnitTests
             Assert.IsTrue(packets[0].InOrder);
         }
 
+        [TestCase(0, false)]
+        [TestCase(0, true)]
+        [TestCase(2, false)]
+        public void ReusedFragmentIdDoesNotMixOldAndNewPayloads(int start, bool reversed)
+        {
+            SendFragment(0, 0, true, 7);
+            SendFragment(1, 1, true, 7);
+            SendPacket(515);
+
+            // A lost ACK causes a retry outside the duplicate window.
+            SendFragment(0, 0, true, 7);
+            Assert.AreEqual(2, Utils.ReceiveAll(_sock).Count);
+            _sock.Tick();
+
+            // Reusing a fragment ID takes at least two full sequence number cycles.
+            for (int i = 0; i < 2; ++i)
+            {
+                SendPacket(20000);
+                SendPacket(40000);
+                SendPacket(65535);
+            }
+
+            Assert.AreEqual(6, Utils.ReceiveAll(_sock).Count);
+            ushort first = (ushort)(reversed ? 1 : 0);
+            ushort second = (ushort)(1 - first);
+            ushort firstSeqNum = (ushort)(start + first);
+            ushort secondSeqNum = (ushort)(start + second);
+            SendFragment(firstSeqNum, first, true, 9);
+            Assert.IsEmpty(Utils.ReceiveAll(_sock));
+            SendFragment(secondSeqNum, second, true, 9);
+
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(1, packets.Count);
+            var packet = packets[0];
+            CollectionAssert.AreEqual(new byte[] { 9, 9 },
+                new ArraySegment<byte>(packet.Buffer, packet.Offset, packet.Length));
+
+            _sock.Tick();
+            var ack = new PacketHeader();
+            ack.Init(_bareSock.LastSend.Buffer, _bareSock.LastSend.Offset);
+            CollectionAssert.AreEqual(new[] { firstSeqNum, secondSeqNum }, ack.Acks);
+        }
+
+        [TestCase(0)]
+        [TestCase(32767)] // Cross int.MaxValue while the fragment is pending.
+        public void TickReturnsStaleFragmentWhenItsIdCanBeReused(int priorCycles)
+        {
+            var pool = new MockBufferPool();
+            var state = new SequenceState();
+            state.Init(pool, new Pool<FragmentedPacket>(), new Pool<PacketHeader>());
+            AdvanceSequenceCycles(state, priorCycles);
+            var header = new PacketHeader();
+            header.SetSeqNum(0);
+            header.SetFrag(0, 0, 3);
+            var buffer = pool.Get(header.HeaderLength + 1);
+            state.AddFragment(buffer, 0, buffer.Length, header);
+            AdvanceSequenceCycles(state, 2);
+
+            // The original message used three numbers, so reuse requires one more packet.
+            state.Tick(_endPoint, _bareSock, Environment.TickCount, 0, int.MaxValue);
+            Assert.IsFalse(pool.Returned.Contains(buffer));
+
+            state.RegisterIncoming(1);
+            state.Tick(_endPoint, _bareSock, Environment.TickCount, 0, int.MaxValue);
+            Assert.IsTrue(pool.Returned.Contains(buffer));
+        }
+
+        [Test]
+        public void DelayedFragmentCompletesMessageAfterSequenceWrap()
+        {
+            SendFragment(0, 0, true);
+            SendPacket(20000);
+            SendPacket(40000);
+            SendPacket(65535);
+            SendPacket(100);
+            Assert.AreEqual(4, Utils.ReceiveAll(_sock).Count);
+            _sock.Tick();
+
+            SendFragment(1, 1, true);
+            var packets = Utils.ReceiveAll(_sock);
+            Assert.AreEqual(1, packets.Count);
+            Assert.AreEqual(2, packets[0].Length);
+            Assert.IsFalse(packets[0].InOrder);
+        }
+
         [Test]
         public void LatePacketDoesNotMoveReceiveWindowBack()
         {
@@ -249,6 +334,36 @@ namespace UnitTests
             Assert.IsFalse(state.IsDuplicate(65535));
         }
 
+        private static void AdvanceSequenceCycles(SequenceState state, int count)
+        {
+            state.RegisterIncoming(0);
+            for (int i = 0; i < count; ++i)
+            {
+                state.RegisterIncoming(32768);
+                state.RegisterIncoming(0);
+            }
+        }
+
+        [TestCase(32767)]
+        [TestCase(65535)]
+        public void ReceiveWindowSurvivesPositionWrap(int priorCycles)
+        {
+            var state = new SequenceState();
+            AdvanceSequenceCycles(state, priorCycles);
+            state.RegisterIncoming(32768);
+            state.RegisterIncoming(65535);
+            Assert.IsTrue(state.IsDuplicate(65535));
+            Assert.IsFalse(state.IsInOrder(65534));
+
+            state.RegisterIncoming(2);
+            state.RegisterIncoming(4);
+            Assert.IsFalse(state.IsDuplicate(3));
+            Assert.IsTrue(state.IsDuplicate(65535));
+            Assert.IsFalse(state.IsDuplicate(0));
+            Assert.IsFalse(state.IsDuplicate(1));
+            Assert.IsTrue(state.IsDuplicate(2));
+        }
+
         [Test]
         public void SequenceNumberCanBeReusedAfterFullCycle()
         {
@@ -304,7 +419,7 @@ namespace UnitTests
             Assert.IsFalse(_sock.Receive(ref receivedPacket2));
         }
 
-        private void SendFragment(ushort seqNum, ushort fragNum, bool reliable)
+        private void SendFragment(ushort seqNum, ushort fragNum, bool reliable, byte? value = null)
         {
             var header = new PacketHeader();
             header.SetSeqNum(seqNum);
@@ -317,7 +432,7 @@ namespace UnitTests
             header.Length = (ushort)(header.HeaderLength + 1);
             var buffer = _bufferPool.Get(header.Length);
             header.WriteTo(buffer, 0);
-            buffer[header.HeaderLength] = (byte)fragNum;
+            buffer[header.HeaderLength] = value ?? (byte)fragNum;
             _bareSock.FakeReceive(buffer, 0, header.Length, _endPoint);
         }
 

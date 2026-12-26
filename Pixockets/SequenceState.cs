@@ -23,7 +23,10 @@ namespace Pixockets
         private bool _connected;
         private ushort _nextSeqNum;
         private ushort _nextFragId;
-        private int _latestReceivedSeqNum = -1;
+
+        // Every int value, including -1, is a valid position after wraparound.
+        private int _latestReceivedSeqNum;
+        private bool _hasReceivedSeqNum;
 
         private Pool<FragmentedPacket> _fragPacketsPool;
         private BufferPoolBase _buffersPool;
@@ -84,14 +87,27 @@ namespace Pixockets
         internal bool MatchesFragmentSequence(PacketHeader header)
         {
             var frag = FindFragmentedPacket(header.FragId);
-            return frag == null || (frag.FragCount == header.FragCount &&
-                frag.FirstSeqNum == FirstFragmentSeqNum(header));
+            // Wait for session validation before discarding stale buffers in AddFragment.
+            if (frag == null || IsStale(frag, FirstFragmentSeqNum(header)))
+                return true;
+
+            return frag.FragCount == header.FragCount &&
+                unchecked((ushort)(frag.FirstSeqNum + header.FragNum)) == header.SeqNum;
         }
 
-        private static ushort FirstFragmentSeqNum(PacketHeader header)
+        private int FirstFragmentSeqNum(PacketHeader header)
         {
             // Any fragment can arrive first, even across the 16-bit wrap.
-            return unchecked((ushort)(header.SeqNum - header.FragNum));
+            int seqNum = _hasReceivedSeqNum
+                ? unchecked(_latestReceivedSeqNum + SequenceDelta(header.SeqNum))
+                : header.SeqNum;
+            return unchecked(seqNum - header.FragNum);
+        }
+
+        private static bool IsStale(FragmentedPacket frag, int seqNum)
+        {
+            // Reusing a FragId requires 65535 intervening messages with at least two fragments each.
+            return unchecked(seqNum - frag.FirstSeqNum) >= frag.FragCount + 2 * (SequenceRange - 1);
         }
 
         public void AddFragment(byte[] buffer, int offset, int length, PacketHeader header)
@@ -104,13 +120,21 @@ namespace Pixockets
                 FragNum = header.FragNum,
             };
 
+            int first = FirstFragmentSeqNum(header);
             var frag = FindFragmentedPacket(header.FragId);
+            if (frag != null && IsStale(frag, first))
+            {
+                _frags.Remove(frag);
+                DiscardFragments(frag);
+                frag = null;
+            }
+
             if (frag == null)
             {
                 frag = _fragPacketsPool.Get();
                 frag.FragId = header.FragId;
                 frag.FragCount = header.FragCount;
-                frag.FirstSeqNum = FirstFragmentSeqNum(header);
+                frag.FirstSeqNum = first;
                 _frags.Add(frag);
             }
 
@@ -205,7 +229,8 @@ namespace Pixockets
             for (int i = packetsCount - 1; i >= 0; --i)
             {
                 var frag = _frags[i];
-                if (SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
+                if (IsStale(frag, _latestReceivedSeqNum) ||
+                    SmartSock.TimeDelta(frag.LastActive, now) > fragmentTimeout)
                 {
                     _frags.RemoveAt(i);
                     DiscardFragments(frag);
@@ -285,7 +310,8 @@ namespace Pixockets
 
             _frags.Clear();
 
-            _latestReceivedSeqNum = -1;
+            _latestReceivedSeqNum = 0;
+            _hasReceivedSeqNum = false;
             _received.SetAll(false);
             DisconnectRequestSent = false;
         }
@@ -299,7 +325,12 @@ namespace Pixockets
                 return;
             }
 
-            if (delta > 0)
+            if (!_hasReceivedSeqNum)
+            {
+                _latestReceivedSeqNum = seqNum;
+                _hasReceivedSeqNum = true;
+            }
+            else if (delta > 0)
             {
                 if (delta >= ReceiveWindowSize)
                 {
@@ -308,13 +339,14 @@ namespace Pixockets
                 else
                 {
                     // Clear skipped slots so late packets can still arrive for the first time.
+                    int previous = unchecked((ushort)_latestReceivedSeqNum);
                     for (int i = 1; i < delta; ++i)
                     {
-                        _received[(_latestReceivedSeqNum + i) % ReceiveWindowSize] = false;
+                        _received[(previous + i) % ReceiveWindowSize] = false;
                     }
                 }
 
-                _latestReceivedSeqNum = seqNum;
+                _latestReceivedSeqNum = unchecked(_latestReceivedSeqNum + delta);
             }
 
             _received[seqNum % ReceiveWindowSize] = true;
@@ -333,10 +365,8 @@ namespace Pixockets
 
         private int SequenceDelta(ushort seqNum)
         {
-            if (_latestReceivedSeqNum == -1)
-            {
+            if (!_hasReceivedSeqNum)
                 return 1;
-            }
 
             // Use the shorter distance across the 16-bit wrap.
             int distance = unchecked((ushort)(seqNum - _latestReceivedSeqNum));
