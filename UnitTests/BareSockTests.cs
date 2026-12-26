@@ -96,6 +96,25 @@ namespace UnitTests
         }
 
         [Test]
+        public void ReconnectReplacesSocketOnlyAfterSuccess()
+        {
+            using var peer = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            var remote = (IPEndPoint)peer.Client.LocalEndPoint;
+            _sock.Connect(remote.Address, remote.Port);
+            var original = _sock.SysSock;
+            var handle = original.SafeHandle;
+
+            Assert.That(() => _sock.Connect(IPAddress.IPv6Loopback, remote.Port),
+                Throws.InstanceOf<SocketException>().Or.InstanceOf<NotSupportedException>());
+            Assert.AreSame(original, _sock.SysSock);
+            Assert.AreEqual(remote, _sock.RemoteEndPoint);
+            Assert.IsFalse(handle.IsClosed);
+
+            _sock.Connect(remote.Address, remote.Port);
+            Assert.IsTrue(handle.IsClosed);
+        }
+
+        [Test]
         public void SockConnectAndReceiveFrom()
         {
             UdpClient udpClient = new UdpClient(23458);

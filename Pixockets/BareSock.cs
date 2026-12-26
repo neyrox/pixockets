@@ -36,15 +36,30 @@ namespace Pixockets
 
         public override void Connect(IPAddress address, int port)
         {
-            _remoteEndPoint = new IPEndPoint(address, port);
-            AddressFamily addressFamily = SysSock.AddressFamily;
+            var remote = new IPEndPoint(address, port);
             if (SysSock.IsBound)
             {
-                SysSock = new Socket(addressFamily, SocketType.Dgram, ProtocolType.Udp);
-                SysSock.Blocking = false;
+                var next = new Socket(SysSock.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+                try
+                {
+                    next.Blocking = false;
+                    next.Connect(remote);
+                }
+                catch
+                {
+                    next.Dispose();
+                    throw;
+                }
+
+                SysSock.Dispose();
+                SysSock = next;
+            }
+            else
+            {
+                SysSock.Connect(remote);
             }
 
-            SysSock.Connect(_remoteEndPoint);
+            _remoteEndPoint = remote;
             _connectedMode = true;
         }
 

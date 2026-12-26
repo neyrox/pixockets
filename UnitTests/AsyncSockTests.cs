@@ -40,6 +40,17 @@ namespace UnitTests
         }
 
         [Test]
+        public void FailedReconnectKeepsCurrentSocket()
+        {
+            _sock.Connect(IPAddress.Loopback, 33458);
+            var original = _sock.SysSock;
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => _sock.Connect(IPAddress.Loopback, -1));
+            Assert.AreSame(original, _sock.SysSock);
+            Assert.IsFalse(original.SafeHandle.IsClosed);
+        }
+
+        [Test]
         public void SockReceive()
         {
             _sock.Listen(33456);

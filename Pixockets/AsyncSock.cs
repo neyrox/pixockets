@@ -34,14 +34,17 @@ namespace Pixockets
         {
         }
 
+        private static Socket CreateSocket(AddressFamily family)
+        {
+            return new Socket(family, SocketType.Dgram, ProtocolType.Unspecified) { Blocking = false };
+        }
+
         private bool Begin()
         {
             if (SysSock != null)
                 return true;
 
-            // ex: propagate
-            SysSock = new Socket(_addressFamily, SocketType.Dgram, ProtocolType.Unspecified);
-            SysSock.Blocking = false;
+            SysSock = CreateSocket(_addressFamily);
 
             if (_listen)
             {
@@ -63,15 +66,15 @@ namespace Pixockets
 
         public override void Connect(IPAddress address, int port)
         {
+            var remote = new IPEndPoint(address, port);
+            var next = CreateSocket(address.AddressFamily);
+
             End();
-
+            SysSock = next;
             _addressFamily = address.AddressFamily;
-
-            _remoteEndPoint = new IPEndPoint(address, port);
+            _remoteEndPoint = remote;
             _receiveEndPoint = new IPEndPoint(AnyAddress(_addressFamily), 0);
             _listen = false;
-
-            Begin();
         }
 
         public override void Listen(int port)
